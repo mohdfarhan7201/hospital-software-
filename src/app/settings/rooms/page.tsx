@@ -1,88 +1,91 @@
 "use client";
 
-import React, { useState } from "react";
-import { DashboardShell } from "@/components/layout/DashboardShell";
-import { PageHeader } from "@/components/common/PageHeader";
-import { DataTable } from "@/components/common/DataTable";
-import { StatCard } from "@/components/common/StatCard";
+import { Building, Bed, DollarSign, CheckCircle2 } from "lucide-react";
+import { StatusBadge } from "@/components/common/StatusBadge";
 import { formatCurrency } from "@/lib/utils";
-import { toast } from "sonner";
-import { Building, Bed, DollarSign, Plus, CheckCircle2 } from "lucide-react";
+import { useStore } from "@/lib/store";
+import { useBeds } from "@/lib/collections";
+import { MasterPage } from "../_ui";
 
-interface RoomCategory {
+interface WardClass {
   id: string;
   code: string;
   name: string;
-  ward: string;
   floor: string;
-  capacityBeds: number;
   dailyRent: number;
   nursingDailyCharge: number;
-  amenities: string[];
-  status: "Active" | "Maintenance";
+  status: string;
 }
 
-const INITIAL_ROOMS: RoomCategory[] = [
-  { id: "1", code: "GEN-M", name: "General Ward (Male Wing)", ward: "General Ward", floor: "1st Floor", capacityBeds: 20, dailyRent: 1200, nursingDailyCharge: 400, amenities: ["Shared Bathroom", "Ceiling Fan", "Nurse Call Bell"], status: "Active" },
-  { id: "2", code: "GEN-F", name: "General Ward (Female Wing)", ward: "General Ward", floor: "1st Floor", capacityBeds: 15, dailyRent: 1200, nursingDailyCharge: 400, amenities: ["Shared Bathroom", "Curtain Partition", "Nurse Call Bell"], status: "Active" },
-  { id: "3", code: "PVT-DLX", name: "Private Deluxe Single Room", ward: "Private Wing", floor: "2nd Floor", capacityBeds: 10, dailyRent: 4500, nursingDailyCharge: 1200, amenities: ["Attached Bath", "AC", "Attendant Couch", "Smart TV", "Mini Refrigerator"], status: "Active" },
-  { id: "4", code: "ICU-CCU", name: "Cardiothoracic Intensive Care Unit", ward: "ICU Complex", floor: "3rd Floor", capacityBeds: 8, dailyRent: 7500, nursingDailyCharge: 2500, amenities: ["Invasive Ventilator", "Central Monitoring", "1:1 Dedicated Nurse", "Oxygen Port"], status: "Active" },
-  { id: "5", code: "MAT-SUITE", name: "Maternity & LDRP Suite", ward: "Mother & Child Wing", floor: "2nd Floor", capacityBeds: 6, dailyRent: 5500, nursingDailyCharge: 1500, amenities: ["LDR Bed", "Baby Warmer", "Attached Restroom", "Sofa-cum-Bed"], status: "Active" },
+const w = (id: number, code: string, name: string, floor: string, dailyRent: number, nursingDailyCharge: number): WardClass => ({
+  id: `ward-${id}`,
+  code,
+  name,
+  floor,
+  dailyRent,
+  nursingDailyCharge,
+  status: "Active",
+});
+
+// Ward names match the bed records so capacity is counted from the live bed list.
+const WARDS: WardClass[] = [
+  w(1, "CCU", "Coronary Intensive Care Unit (CCU)", "Floor 3", 12500, 2500),
+  w(2, "MMW", "Male Medical Ward", "Floor 2", 2200, 400),
+  w(3, "OBG", "Maternity & OBG Special Care", "Floor 4", 7500, 1500),
+  w(4, "DSW", "Deluxe Surgical Ward", "Floor 4", 7500, 1200),
+  w(5, "HDU", "High Dependency Unit", "Floor 3", 8500, 1800),
+  w(6, "NICU", "Neonatal ICU", "Floor 4", 9500, 2000),
+  w(7, "ORTHO", "Semi-Private Ortho Ward", "Floor 2", 4200, 800),
 ];
 
 export default function RoomsMasterPage() {
-  const [rooms, setRooms] = useState<RoomCategory[]>(INITIAL_ROOMS);
-
-  const columns = [
-    { key: "code", header: "Class Code", render: (r: RoomCategory) => <span className="font-mono font-bold text-[var(--primary)]">{r.code}</span> },
-    { key: "name", header: "Room / Ward Type", render: (r: RoomCategory) => <span className="font-bold text-[var(--foreground)]">{r.name}</span> },
-    { key: "ward", header: "Ward Zone" },
-    { key: "floor", header: "Floor Location", render: (r: RoomCategory) => <span className="text-xs font-mono">{r.floor}</span> },
-    { key: "capacityBeds", header: "Bed Capacity", render: (r: RoomCategory) => <span className="font-mono font-semibold">{r.capacityBeds} Beds</span> },
-    { key: "dailyRent", header: "Daily Rent", render: (r: RoomCategory) => <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">{formatCurrency(r.dailyRent)}/day</span> },
-    { key: "nursingDailyCharge", header: "Nursing Charge", render: (r: RoomCategory) => <span className="font-mono text-xs">{formatCurrency(r.nursingDailyCharge)}/day</span> },
-    {
-      key: "status",
-      header: "Status",
-      render: (r: RoomCategory) => (
-        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400">
-          {r.status}
-        </span>
-      )
-    },
-  ];
+  const [wards, setWards] = useStore("wardClasses", WARDS);
+  const [beds] = useBeds();
+  const bedCount = (name: string) => beds.filter((b) => b.wardName === name).length;
+  const rents = wards.map((x) => x.dailyRent);
 
   return (
-    <DashboardShell>
-      <PageHeader
-        title="Rooms & Wards Master Configuration"
-        description="Ward classifications, single deluxe suites, semi-private rooms, ICU beds, tariff structures, and amenity configurations"
-        breadcrumbs={[
-          { label: "Dashboard", href: "/dashboard" },
-          { label: "Settings", href: "/settings/hospital" },
-          { label: "Rooms & Wards" },
-        ]}
-        actions={
-          <button
-            onClick={() => toast.success("Room category wizard opened")}
-            className="px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white hover:opacity-90 flex items-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5" /> Define Room Class
-          </button>
-        }
-      />
-
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-6">
-        <StatCard title="Ward Categories" value={String(rooms.length)} subtitle="Configured in HIS" icon={Building} />
-        <StatCard title="Total Sanctioned Beds" value={String(rooms.reduce((acc, r) => acc + r.capacityBeds, 0))} subtitle="Across all ward floors" icon={Bed} />
-        <StatCard title="ICU / CCU Beds" value="8" subtitle="Dedicated telemetry" icon={CheckCircle2} />
-        <StatCard title="Base Room Tariff" value="₹1,200/day" subtitle="General Ward standard" icon={DollarSign} />
-      </div>
-
-      <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 shadow-sm">
-        <h3 className="text-sm font-bold text-[var(--foreground)] mb-3">Inpatient Accommodation Tariff Schedule</h3>
-        <DataTable columns={columns} data={rooms} searchKey="name" searchPlaceholder="Search room class or ward..." />
-      </div>
-    </DashboardShell>
+    <MasterPage<WardClass>
+      title="Rooms & Wards Master"
+      description="Ward classes and daily tariffs. Bed capacity is counted from the bed records."
+      crumb="Rooms & Wards"
+      noun="Ward"
+      rows={wards}
+      setRows={setWards}
+      exportName="ward-classes"
+      searchFields={["name", "code", "floor"]}
+      label={(x) => x.name}
+      toggle={["Active", "Maintenance"]}
+      removeBlocked={(x) => (bedCount(x.name) ? `${x.name} still has beds. Move or delete them in Beds Master first.` : null)}
+      columns={[
+        { header: "Code", key: "code", sortable: true },
+        { header: "Room / Ward", key: "name", sortable: true, render: (x) => <span className="font-bold">{x.name}</span> },
+        { header: "Floor", key: "floor" },
+        { header: "Beds", render: (x) => bedCount(x.name) },
+        { header: "Daily Rent", key: "dailyRent", sortable: true, render: (x) => `${formatCurrency(x.dailyRent)}/day` },
+        { header: "Nursing Charge", key: "nursingDailyCharge", render: (x) => `${formatCurrency(x.nursingDailyCharge)}/day` },
+        { header: "Status", key: "status", render: (x) => <StatusBadge status={x.status} variant={x.status === "Active" ? "success" : "warning"} /> },
+      ]}
+      fields={[
+        { name: "code", label: "Ward Code", required: true },
+        { name: "floor", label: "Floor", required: true, placeholder: "Floor 2" },
+        { name: "name", label: "Ward Name", required: true, full: true },
+        { name: "dailyRent", label: "Daily Rent (₹)", type: "number", required: true },
+        { name: "nursingDailyCharge", label: "Nursing Charge (₹/day)", type: "number", required: true },
+      ]}
+      toForm={(x) => ({ code: x.code, floor: x.floor, name: x.name, dailyRent: String(x.dailyRent), nursingDailyCharge: String(x.nursingDailyCharge) })}
+      fromForm={(v, id, existing, rows) => {
+        const code = v.code.toUpperCase();
+        if (rows.some((r) => r.id !== id && (r.code === code || r.name.toLowerCase() === v.name.toLowerCase()))) return "A ward with this code or name already exists";
+        if (existing && existing.name !== v.name && bedCount(existing.name)) return "Beds are linked to this ward, so its name cannot be changed";
+        return { id, code, name: v.name, floor: v.floor, dailyRent: Number(v.dailyRent), nursingDailyCharge: Number(v.nursingDailyCharge), status: existing?.status ?? "Active" };
+      }}
+      stats={[
+        { title: "Ward Categories", value: String(wards.length), subtitle: "Configured", icon: Building },
+        { title: "Total Beds", value: String(beds.length), subtitle: `${beds.filter((b) => b.status === "Available").length} available`, icon: Bed },
+        { title: "ICU / HDU / NICU Beds", value: String(beds.filter((b) => ["ICU", "HDU", "NICU"].includes(b.type)).length), subtitle: "Critical care", icon: CheckCircle2 },
+        { title: "Base Room Tariff", value: rents.length ? `${formatCurrency(Math.min(...rents))}/day` : "-", subtitle: "Lowest ward rent", icon: DollarSign },
+      ]}
+    />
   );
 }

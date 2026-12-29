@@ -9,101 +9,113 @@ import { generateUHID } from "@/lib/utils";
 import {
   User,
   Phone,
-  MapPin,
   Heart,
   Shield,
-  FileText,
-  Upload,
-  CheckCircle,
   Save,
   ArrowLeft,
   Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
-import { mockPatients } from "@/data/mockData";
+import { usePatients } from "@/lib/collections";
+import { newId, todayISO } from "@/lib/store";
+import { formatMobile, isValidMobile } from "@/components/dashboard/shared";
 import { Patient } from "@/types";
 
 export default function NewPatientRegistrationPage() {
   const router = useRouter();
-  const [uhid] = useState(generateUHID());
+  const [patients, setPatients] = usePatients();
+  const [uhid] = useState(generateUHID);
 
   // Form states
   const [fullName, setFullName] = useState("");
   const [age, setAge] = useState("");
-  const [gender, setGender] = useState<"Male" | "Female" | "Other">("Male");
-  const [bloodGroup, setBloodGroup] = useState<any>("O+");
+  const [gender, setGender] = useState<Patient["gender"] | "">("");
+  const [bloodGroup, setBloodGroup] = useState<Patient["bloodGroup"] | "">("");
+  const [maritalStatus, setMaritalStatus] = useState("");
   const [mobile, setMobile] = useState("");
   const [email, setEmail] = useState("");
   const [street, setStreet] = useState("");
-  const [city, setCity] = useState("Mumbai");
-  const [state, setState] = useState("Maharashtra");
-  const [pincode, setPincode] = useState("400050");
+  const [city, setCity] = useState("");
+  const [state, setState] = useState("");
+  const [pincode, setPincode] = useState("");
   const [guardianName, setGuardianName] = useState("");
   const [guardianRel, setGuardianRel] = useState("Spouse");
   const [guardianPhone, setGuardianPhone] = useState("");
-  const [allergies, setAllergies] = useState("Penicillin");
-  const [chronicConditions, setChronicConditions] = useState("Hypertension");
-  const [insuranceProvider, setInsuranceProvider] = useState("Star Health & Allied Insurance");
-  const [policyNumber, setPolicyNumber] = useState("SH-MUM-9912");
-  const [tpaName, setTpaName] = useState("MediAssist TPA");
-  const [sumInsured, setSumInsured] = useState("1000000");
-  const [abhaId, setAbhaId] = useState("91-4421-8890-0012");
-  const [idFileName, setIdFileName] = useState("aadhaar_card_scan.pdf");
+  const [allergies, setAllergies] = useState("");
+  const [chronicConditions, setChronicConditions] = useState("");
+  const [insuranceProvider, setInsuranceProvider] = useState("");
+  const [policyNumber, setPolicyNumber] = useState("");
+  const [tpaName, setTpaName] = useState("");
+  const [sumInsured, setSumInsured] = useState("");
+  const [validTill, setValidTill] = useState("");
+  const [abhaId, setAbhaId] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !mobile.trim() || !age) {
-      toast.error("Please fill in all mandatory patient identity fields.");
-      return;
+    const name = fullName.trim();
+    const years = Number(age);
+    if (!name) return toast.error("Please enter the patient's full name.");
+    if (age === "" || !Number.isInteger(years) || years < 0 || years > 120) {
+      return toast.error("Age must be a whole number between 0 and 120.");
+    }
+    if (!gender || !bloodGroup) return toast.error("Please select gender and blood group.");
+    if (!isValidMobile(mobile)) return toast.error("Enter a valid 10 digit mobile number.");
+    if (guardianPhone.trim() && !isValidMobile(guardianPhone)) {
+      return toast.error("Enter a valid 10 digit guardian contact number.");
+    }
+    if (pincode.trim() && !/^\d{6}$/.test(pincode.trim())) return toast.error("PIN code must be 6 digits.");
+    if (insuranceProvider.trim() && !policyNumber.trim()) {
+      return toast.error("Enter the policy number for the insurance provider.");
     }
 
-    setSubmitting(true);
+    const formattedMobile = formatMobile(mobile);
+    const duplicate = patients.find(
+      (p) => p.mobile === formattedMobile && p.fullName.toLowerCase() === name.toLowerCase()
+    );
+    if (duplicate) return toast.error(`${name} is already registered with UHID ${duplicate.uhid}.`);
 
-    const newPatient: Patient = {
-      id: `pat-${Date.now()}`,
-      uhid,
-      fullName,
-      age: parseInt(age) || 30,
+    setSubmitting(true);
+    const uniqueUhid = patients.some((p) => p.uhid === uhid) ? generateUHID() : uhid;
+    const list = (value: string) => value.split(",").map((s) => s.trim()).filter(Boolean);
+
+    const newPatient: Patient & { maritalStatus?: string } = {
+      id: newId("pat"),
+      uhid: uniqueUhid,
+      fullName: name,
+      age: years,
       gender,
-      mobile: mobile.startsWith("+91") ? mobile : `+91 ${mobile}`,
-      email,
+      mobile: formattedMobile,
+      email: email.trim(),
       bloodGroup,
-      registrationDate: new Date().toISOString().split("T")[0],
-      lastVisitDate: new Date().toISOString().split("T")[0],
+      maritalStatus,
+      registrationDate: todayISO(),
+      lastVisitDate: todayISO(),
       status: "Active",
-      address: {
-        street,
-        city,
-        state,
-        pincode,
-      },
-      guardian: {
-        name: guardianName,
-        relationship: guardianRel,
-        mobile: guardianPhone,
-      },
-      medicalSummary: {
-        allergies: allergies.split(",").map((s) => s.trim()).filter(Boolean),
-        chronicConditions: chronicConditions.split(",").map((s) => s.trim()).filter(Boolean),
-      },
-      insurance: {
-        provider: insuranceProvider,
-        policyNumber,
-        tpaName,
-        sumInsured: parseInt(sumInsured) || 500000,
-        validTill: "2027-12-31",
-      },
-      abhaId,
+      address: { street: street.trim(), city: city.trim(), state: state.trim(), pincode: pincode.trim() },
+      guardian: guardianName.trim()
+        ? {
+            name: guardianName.trim(),
+            relationship: guardianRel,
+            mobile: guardianPhone.trim() ? formatMobile(guardianPhone) : "",
+          }
+        : undefined,
+      medicalSummary: { allergies: list(allergies), chronicConditions: list(chronicConditions) },
+      insurance: insuranceProvider.trim()
+        ? {
+            provider: insuranceProvider.trim(),
+            policyNumber: policyNumber.trim(),
+            tpaName: tpaName.trim(),
+            sumInsured: Number(sumInsured) || 0,
+            validTill,
+          }
+        : undefined,
+      abhaId: abhaId.trim(),
     };
 
-    mockPatients.unshift(newPatient);
-
-    setTimeout(() => {
-      setSubmitting(false);
-      toast.success(`Patient registered successfully! Assigned UHID: ${uhid}`);
-      router.push(`/patients/${uhid}`);
-    }, 500);
+    setPatients((prev) => [newPatient, ...prev]);
+    toast.success(`Patient registered successfully! Assigned UHID: ${uniqueUhid}`);
+    router.push(`/patients/${uniqueUhid}`);
   };
 
   return (
@@ -125,7 +137,7 @@ export default function NewPatientRegistrationPage() {
         </Link>
       </PageHeader>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} autoComplete="off" className="space-y-6">
         {/* UHID Banner Card */}
         <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -175,6 +187,8 @@ export default function NewPatientRegistrationPage() {
               <input
                 type="number"
                 required
+                min={0}
+                max={120}
                 placeholder="45"
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
@@ -189,9 +203,11 @@ export default function NewPatientRegistrationPage() {
               <select
                 aria-label="Gender"
                 value={gender}
-                onChange={(e) => setGender(e.target.value as any)}
+                required
+                onChange={(e) => setGender(e.target.value as Patient["gender"])}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               >
+                <option value="">Select</option>
                 <option value="Male">Male</option>
                 <option value="Female">Female</option>
                 <option value="Other">Other</option>
@@ -205,9 +221,11 @@ export default function NewPatientRegistrationPage() {
               <select
                 aria-label="Blood Group"
                 value={bloodGroup}
-                onChange={(e) => setBloodGroup(e.target.value)}
+                required
+                onChange={(e) => setBloodGroup(e.target.value as Patient["bloodGroup"])}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               >
+                <option value="">Select</option>
                 {["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"].map((bg) => (
                   <option key={bg} value={bg}>
                     {bg}
@@ -222,8 +240,11 @@ export default function NewPatientRegistrationPage() {
               </label>
               <select
                 aria-label="Marital Status"
+                value={maritalStatus}
+                onChange={(e) => setMaritalStatus(e.target.value)}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               >
+                <option value="">Not specified</option>
                 <option>Married</option>
                 <option>Single</option>
                 <option>Widowed</option>
@@ -436,6 +457,43 @@ export default function NewPatientRegistrationPage() {
                   type="text"
                   value={policyNumber}
                   onChange={(e) => setPolicyNumber(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  TPA Name
+                </label>
+                <input
+                  type="text"
+                  aria-label="TPA Name"
+                  value={tpaName}
+                  onChange={(e) => setTpaName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Sum Insured (₹)
+                </label>
+                <input
+                  type="number"
+                  aria-label="Sum Insured (₹)"
+                  min={0}
+                  value={sumInsured}
+                  onChange={(e) => setSumInsured(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Policy Valid Till
+                </label>
+                <input
+                  type="date"
+                  aria-label="Policy Valid Till"
+                  value={validTill}
+                  onChange={(e) => setValidTill(e.target.value)}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                 />
               </div>

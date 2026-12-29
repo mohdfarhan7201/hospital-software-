@@ -11,8 +11,6 @@ import {
   PanelLeftClose,
   PanelLeft,
   X,
-  ShieldCheck,
-  ChevronRightSquare,
 } from "lucide-react";
 import { NavGroup, getNavigationForRole } from "@/config/navigation";
 import { useAuth } from "@/contexts/AuthContext";

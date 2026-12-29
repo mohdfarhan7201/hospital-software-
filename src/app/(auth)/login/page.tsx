@@ -10,10 +10,9 @@ import {
   Lock,
   Mail,
   ShieldCheck,
-  CheckCircle2,
   ArrowRight,
 } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
+import { useAuth, demoProfiles, DEMO_PASSWORD } from "@/contexts/AuthContext";
 import { UserRole } from "@/types";
 import { toast } from "sonner";
 
@@ -40,10 +39,17 @@ export default function LoginPage() {
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
+    const account = (Object.keys(demoProfiles) as UserRole[]).find(
+      (r) => demoProfiles[r].email === email.trim().toLowerCase()
+    );
+    if (!account || password !== DEMO_PASSWORD) {
+      toast.error("Invalid email or password. Use one of the demo accounts below.");
+      return;
+    }
     setLoading(true);
     setTimeout(() => {
-      login(email, selectedRole);
-      toast.success(`Welcome to NuvertOS, ${selectedRole}!`);
+      login(email, account);
+      toast.success(`Welcome to NuvertOS, ${account}!`);
       router.push("/dashboard");
     }, 600);
   };
@@ -51,7 +57,7 @@ export default function LoginPage() {
   const selectDemoRole = (role: UserRole, demoEmail: string) => {
     setSelectedRole(role);
     setEmail(demoEmail);
-    setPassword("Hospital@2026");
+    setPassword(DEMO_PASSWORD);
     toast.info(`Selected demo credentials for: ${role}`);
   };
 

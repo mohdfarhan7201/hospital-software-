@@ -5,208 +5,197 @@ import Link from "next/link";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DataTable, Column } from "@/components/common/DataTable";
+import { StatCard } from "@/components/common/StatCard";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { mockInvoices, mockPatients } from "@/data/mockData";
+import { usePatients } from "@/lib/collections";
+import { newId, todayISO } from "@/lib/store";
 import { BillingInvoice } from "@/types";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import {
-  IndianRupee,
-  Plus,
-  Printer,
-  Eye,
-  CreditCard,
-  QrCode,
-  FileCheck2,
-  Trash2,
-  X,
-} from "lucide-react";
+import { IndianRupee, Plus, Printer, Eye, FileCheck2, Trash2, Wallet, Clock } from "lucide-react";
 import { toast } from "sonner";
+import { invoiceStatus, money, nextNumber, PAY_MODES, PayMode, printInvoice, statusVariant, useBilling } from "./_lib/data";
+import { btnPrimary, btnSecondary, btnSuccess, Details, Field, inputCls, Modal } from "./_lib/ui";
+
+type Category = BillingInvoice["items"][number]["category"];
 
 interface BillItemRow {
   id: string;
   description: string;
-  category: any;
-  quantity: number;
-  unitPrice: number;
-  taxPercent: number;
+  category: Category;
+  quantity: string;
+  unitPrice: string;
+  taxPercent: string;
 }
 
-function buildNewInvoice(
-  patient: (typeof mockPatients)[0],
-  department: string,
-  billItems: BillItemRow[],
-  subtotal: number,
-  tax: number,
-  discountAmount: number,
-  totalAmount: number,
-  paymentMethod: BillingInvoice["paymentMethod"]
-): BillingInvoice {
-  return {
-    id: `inv-${Date.now()}`,
-    billNumber: `INV-2026-${Math.floor(10000 + Math.random() * 90000)}`,
-    uhid: patient.uhid,
-    patientName: patient.fullName,
-    patientMobile: patient.mobile,
-    billingDate: new Date().toISOString().split("T")[0],
-    department,
-    items: billItems.map((i) => ({
-      description: i.description,
-      category: i.category,
-      quantity: i.quantity,
-      unitPrice: i.unitPrice,
-      taxPercent: i.taxPercent,
-      total: i.quantity * i.unitPrice,
-    })),
-    subtotal,
-    tax,
-    discount: discountAmount,
-    totalAmount,
-    paidAmount: totalAmount,
-    outstandingAmount: 0,
-    paymentMethod,
-    status: "Paid",
-  };
-}
+const CATEGORIES: Category[] = ["Consultation", "Investigation", "Procedure", "Pharmacy", "Room Rent"];
+const DEPARTMENTS = [
+  "Cardiology",
+  "Orthopaedics",
+  "Neurology",
+  "Obstetrics & Gynaecology",
+  "General Surgery",
+  "Pulmonology",
+  "Emergency",
+  "General Medicine",
+];
+
+const blankItem = (): BillItemRow => ({
+  id: newId("bi"),
+  description: "",
+  category: "Consultation",
+  quantity: "1",
+  unitPrice: "",
+  taxPercent: "0",
+});
+
+type Row = Omit<BillingInvoice, "items"> & { items: string };
 
 export default function BillingDashboardPage() {
-  const [invoices, setInvoices] = useState<BillingInvoice[]>(mockInvoices);
-  const [showNewBillModal, setShowNewBillModal] = useState(false);
-  const [previewInvoice, setPreviewInvoice] = useState<BillingInvoice | null>(null);
+  const { invoices, setInvoices } = useBilling();
+  const [patients] = usePatients();
+  const [showNewBill, setShowNewBill] = useState(false);
+  const [previewId, setPreviewId] = useState<string | null>(null);
 
-  // New Invoice State
-  const [selectedPatientId, setSelectedPatientId] = useState(mockPatients[0].id);
-  const [department, setDepartment] = useState("Cardiology");
-  const [paymentMethod, setPaymentMethod] = useState<any>("UPI");
-  const [discountAmount, setDiscountAmount] = useState<number>(0);
-  const [billItems, setBillItems] = useState<BillItemRow[]>([
-    {
-      id: "bi-1",
-      description: "Senior Specialist Clinical Consultation",
-      category: "Consultation",
-      quantity: 1,
-      unitPrice: 1500,
-      taxPercent: 0,
-    },
-    {
-      id: "bi-2",
-      description: "Comprehensive 2D Echocardiogram with Colour Doppler",
-      category: "Investigation",
-      quantity: 1,
-      unitPrice: 3200,
-      taxPercent: 0,
-    },
-  ]);
+  const [patientId, setPatientId] = useState("");
+  const [department, setDepartment] = useState(DEPARTMENTS[0]);
+  const [paymentMethod, setPaymentMethod] = useState<PayMode>("UPI");
+  const [discount, setDiscount] = useState("0");
+  const [received, setReceived] = useState("");
+  const [items, setItems] = useState<BillItemRow[]>([]);
 
-  const subtotal = billItems.reduce((acc, item) => acc + item.quantity * item.unitPrice, 0);
-  const tax = billItems.reduce(
-    (acc, item) => acc + (item.quantity * item.unitPrice * item.taxPercent) / 100,
-    0
+  const subtotal = money(items.reduce((a, i) => a + (Number(i.quantity) || 0) * (Number(i.unitPrice) || 0), 0));
+  const tax = money(
+    items.reduce((a, i) => a + ((Number(i.quantity) || 0) * (Number(i.unitPrice) || 0) * (Number(i.taxPercent) || 0)) / 100, 0)
   );
-  const totalAmount = Math.max(0, subtotal + tax - discountAmount);
+  const discountValue = Number(discount) || 0;
+  const total = money(Math.max(0, subtotal + tax - discountValue));
+  const paidNow = received.trim() === "" ? total : Number(received);
 
-  const handleAddItem = () => {
-    setBillItems([
-      ...billItems,
-      {
-        id: `bi-${Date.now()}`,
-        description: "Routine Diagnostic Investigation / Consumable",
-        category: "Investigation",
-        quantity: 1,
-        unitPrice: 850,
-        taxPercent: 0,
-      },
-    ]);
+  const openNewBill = () => {
+    setPatientId(patients[0]?.id ?? "");
+    setDepartment(DEPARTMENTS[0]);
+    setPaymentMethod("UPI");
+    setDiscount("0");
+    setReceived("");
+    setItems([blankItem()]);
+    setShowNewBill(true);
   };
 
-  const handleRemoveItem = (id: string) => {
-    setBillItems(billItems.filter((i) => i.id !== id));
-  };
+  const patchItem = (id: string, patch: Partial<BillItemRow>) =>
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
 
-  const handleCreateInvoice = (e: React.FormEvent) => {
+  const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    const patient = mockPatients.find((p) => p.id === selectedPatientId) || mockPatients[0];
+    const patient = patients.find((p) => p.id === patientId);
+    if (!patient) return void toast.error("Select a patient.");
+    if (!items.length) return void toast.error("Add at least one line item.");
+    for (const i of items) {
+      const qty = Number(i.quantity);
+      const price = Number(i.unitPrice);
+      const taxPct = Number(i.taxPercent);
+      if (!i.description.trim()) return void toast.error("Every line item needs a description.");
+      if (!Number.isInteger(qty) || qty < 1) return void toast.error("Quantity must be a whole number of 1 or more.");
+      if (!(price > 0)) return void toast.error("Unit price must be greater than zero.");
+      if (taxPct < 0 || taxPct > 100) return void toast.error("Tax must be between 0 and 100%.");
+    }
+    if (discountValue < 0 || discountValue > subtotal + tax) return void toast.error("Discount must be between 0 and the bill amount.");
+    if (!(paidNow >= 0) || paidNow > total) return void toast.error("Amount received must be between 0 and the net total.");
 
-    const newInv = buildNewInvoice(
-      patient,
+    const inv: BillingInvoice = {
+      id: newId("inv"),
+      billNumber: nextNumber(invoices.map((i) => i.billNumber), "INV"),
+      uhid: patient.uhid,
+      patientName: patient.fullName,
+      patientMobile: patient.mobile,
+      billingDate: todayISO(),
       department,
-      billItems,
+      items: items.map((i) => {
+        const base = Number(i.quantity) * Number(i.unitPrice);
+        return {
+          description: i.description.trim(),
+          category: i.category,
+          quantity: Number(i.quantity),
+          unitPrice: Number(i.unitPrice),
+          taxPercent: Number(i.taxPercent) || 0,
+          total: money(base * (1 + (Number(i.taxPercent) || 0) / 100)),
+        };
+      }),
       subtotal,
       tax,
-      discountAmount,
-      totalAmount,
-      paymentMethod
-    );
-
-    setInvoices([newInv, ...invoices]);
-    setShowNewBillModal(false);
-    toast.success(`Tax invoice ${newInv.billNumber} generated successfully!`);
-    setPreviewInvoice(newInv);
+      discount: discountValue,
+      totalAmount: total,
+      paidAmount: money(paidNow),
+      outstandingAmount: money(total - paidNow),
+      paymentMethod,
+      status: invoiceStatus(total, paidNow),
+    };
+    setInvoices((prev) => [inv, ...prev]);
+    setShowNewBill(false);
+    setPreviewId(inv.id);
+    toast.success(`Invoice ${inv.billNumber} generated.`);
   };
 
-  const columns: Column<BillingInvoice>[] = [
+  const rows: Row[] = invoices.map((i) => ({
+    ...i,
+    items: i.items.map((it) => `${it.description} x${it.quantity}`).join("; "),
+  }));
+  const preview = invoices.find((i) => i.id === previewId);
+  const active = invoices.filter((i) => i.status !== "Cancelled");
+
+  const columns: Column<Row>[] = [
     {
       header: "Invoice No.",
       accessorKey: "billNumber",
-      cell: (inv) => (
-        <span className="font-mono font-bold text-xs text-blue-600 dark:text-blue-400">
-          {inv.billNumber}
-        </span>
-      ),
+      sortable: true,
+      cell: (i) => <span className="font-mono font-bold text-xs text-blue-600 dark:text-blue-400">{i.billNumber}</span>,
     },
     {
       header: "Patient",
       accessorKey: "patientName",
-      cell: (inv) => (
+      sortable: true,
+      cell: (i) => (
         <div>
-          <p className="font-bold text-slate-900 dark:text-slate-100">{inv.patientName}</p>
-          <p className="text-[11px] font-mono text-slate-400">{inv.uhid}</p>
+          <p className="font-bold text-slate-900 dark:text-slate-100">{i.patientName}</p>
+          <p className="text-[11px] font-mono text-slate-400">{i.uhid}</p>
         </div>
       ),
     },
-    {
-      header: "Date",
-      accessorKey: "billingDate",
-      cell: (inv) => formatDate(inv.billingDate),
-    },
-    {
-      header: "Department",
-      accessorKey: "department",
-    },
+    { header: "Date", accessorKey: "billingDate", sortable: true, cell: (i) => formatDate(i.billingDate) },
+    { header: "Department", accessorKey: "department" },
     {
       header: "Total (₹)",
       accessorKey: "totalAmount",
-      cell: (inv) => <span className="font-mono font-bold">{formatCurrency(inv.totalAmount)}</span>,
+      sortable: true,
+      cell: (i) => <span className="font-mono font-bold">{formatCurrency(i.totalAmount)}</span>,
     },
     {
       header: "Paid (₹)",
       accessorKey: "paidAmount",
-      cell: (inv) => (
-        <span className="font-mono font-bold text-emerald-600">
-          {formatCurrency(inv.paidAmount)}
-        </span>
-      ),
+      cell: (i) => <span className="font-mono font-bold text-emerald-600">{formatCurrency(i.paidAmount)}</span>,
     },
     {
-      header: "Mode",
-      accessorKey: "paymentMethod",
+      header: "Due (₹)",
+      accessorKey: "outstandingAmount",
+      sortable: true,
+      cell: (i) => <span className="font-mono font-bold text-rose-600">{formatCurrency(i.outstandingAmount)}</span>,
     },
+    { header: "Mode", accessorKey: "paymentMethod" },
     {
       header: "Status",
       accessorKey: "status",
-      cell: (inv) => <StatusBadge status={inv.status} />,
+      cell: (i) => <StatusBadge status={i.status} variant={statusVariant(i.status)} />,
     },
     {
       header: "Actions",
-      cell: (inv) => (
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setPreviewInvoice(inv)}
-            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-blue-600"
-            title="View & Print Invoice"
-          >
-            <Printer className="w-4 h-4" />
-          </button>
-        </div>
+      cell: (i) => (
+        <button
+          onClick={() => setPreviewId(i.id)}
+          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-blue-600"
+          title="View & Print Invoice"
+          aria-label={`View invoice ${i.billNumber}`}
+        >
+          <Eye className="w-4 h-4" />
+        </button>
       ),
     },
   ];
@@ -214,293 +203,209 @@ export default function BillingDashboardPage() {
   return (
     <DashboardShell>
       <PageHeader
-        breadcrumbs={[
-          { label: "NuvertOS", href: "/dashboard" },
-          { label: "Billing & Finance", href: "/billing" },
-          { label: "Invoices & Receipts" },
-        ]}
+        breadcrumbs={[{ label: "NuvertOS", href: "/dashboard" }, { label: "Billing & Finance" }]}
         title="Patient Billing & Revenue Cashier Console"
-        description="Comprehensive OPD & IPD tax invoicing, multi-mode payment collection (UPI/Cash/TPA), and formal receipt generation."
+        description="OPD & IPD tax invoicing, multi-mode payment collection and receipt generation."
       >
-        <Link
-          href="/billing/estimates"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 transition-colors"
-        >
+        <Link href="/billing/payments" className={btnSecondary}>
+          Collect Payments
+        </Link>
+        <Link href="/billing/estimates" className={btnSecondary}>
           Bill Estimates
         </Link>
-        <button
-          onClick={() => setShowNewBillModal(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
-        >
+        <button onClick={openNewBill} className={btnPrimary}>
           <Plus className="w-4 h-4" /> Generate New Bill
         </button>
       </PageHeader>
 
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+        <StatCard title="Total Billed" value={formatCurrency(active.reduce((a, i) => a + i.totalAmount, 0))} subtext={`${active.length} invoices`} icon={IndianRupee} />
+        <StatCard title="Collected" value={formatCurrency(active.reduce((a, i) => a + i.paidAmount, 0))} icon={Wallet} iconColor="emerald" />
+        <StatCard
+          title="Outstanding"
+          value={formatCurrency(active.reduce((a, i) => a + i.outstandingAmount, 0))}
+          subtext={`${active.filter((i) => i.outstandingAmount > 0).length} bills with dues`}
+          icon={Clock}
+          iconColor="rose"
+        />
+      </div>
+
       <DataTable
-        data={invoices}
+        data={rows}
         columns={columns}
-        searchPlaceholder="Search invoices by bill number, patient name, UHID..."
+        searchPlaceholder="Search by bill number, patient, UHID..."
         searchFields={["billNumber", "patientName", "uhid", "department"]}
+        filters={[
+          {
+            key: "status",
+            label: "Status",
+            options: ["Paid", "Partially Paid", "Pending", "Refunded", "Cancelled"].map((s) => ({ label: s, value: s })),
+          },
+        ]}
+        exportFileName="nuvertos_invoices"
       />
 
-      {/* Generate New Bill Modal */}
-      {showNewBillModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-2xl text-xs space-y-4 my-8">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <IndianRupee className="w-5 h-5 text-emerald-600" />
-                Generate Patient Tax Invoice
-              </h3>
-              <button onClick={() => setShowNewBillModal(false)} className="text-slate-400 hover:text-slate-600">
-                <X className="w-5 h-5" />
-              </button>
+      {showNewBill && (
+        <Modal title="Generate Patient Tax Invoice" wide onClose={() => setShowNewBill(false)}>
+          <form onSubmit={handleCreate} noValidate className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Field label="Patient">
+                <select value={patientId} onChange={(e) => setPatientId(e.target.value)} className={inputCls}>
+                  {patients.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.fullName} ({p.uhid})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Department">
+                <select value={department} onChange={(e) => setDepartment(e.target.value)} className={inputCls}>
+                  {DEPARTMENTS.map((d) => (
+                    <option key={d}>{d}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Payment Method">
+                <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as PayMode)} className={inputCls}>
+                  {PAY_MODES.map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </select>
+              </Field>
             </div>
 
-            <form onSubmit={handleCreateInvoice} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Select Patient</label>
-                  <select
-                    aria-label="Select Patient"
-                    value={selectedPatientId}
-                    onChange={(e) => setSelectedPatientId(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800 font-semibold"
-                  >
-                    {mockPatients.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.fullName} ({p.uhid})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1">Department</label>
-                  <select
-                    aria-label="Department"
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800 font-semibold"
-                  >
-                    <option>Cardiology</option>
-                    <option>Orthopaedics</option>
-                    <option>Neurology</option>
-                    <option>Obstetrics & Gynaecology</option>
-                    <option>General Surgery</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1">Payment Method</label>
-                  <select
-                    aria-label="Payment Method"
-                    value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value as any)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800 font-semibold text-emerald-600"
-                  >
-                    <option value="UPI">UPI (GooglePay / PhonePe / Paytm)</option>
-                    <option value="Credit Card">Credit / Debit Card (POS)</option>
-                    <option value="Cash">Cash Counter</option>
-                    <option value="Insurance TPA">Insurance TPA Desk (Cashless)</option>
-                    <option value="Net Banking">NEFT / RTGS Net Banking</option>
-                  </select>
-                </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold">Billed Services & Investigations</span>
+                <button type="button" onClick={() => setItems((p) => [...p, blankItem()])} className={btnSecondary}>
+                  + Add Line Item
+                </button>
               </div>
-
-              {/* Service Line Items */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-800 dark:text-slate-200">
-                    Billed Services & Investigations
-                  </span>
+              {items.map((item) => (
+                <div key={item.id} className="grid grid-cols-6 sm:grid-cols-12 gap-2 items-end p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <Field label="Description" className="col-span-6 sm:col-span-4">
+                    <input value={item.description} onChange={(e) => patchItem(item.id, { description: e.target.value })} className={inputCls} />
+                  </Field>
+                  <Field label="Category" className="col-span-3 sm:col-span-3">
+                    <select value={item.category} onChange={(e) => patchItem(item.id, { category: e.target.value as Category })} className={inputCls}>
+                      {CATEGORIES.map((c) => (
+                        <option key={c}>{c}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Qty" className="col-span-1">
+                    <input type="number" min={1} value={item.quantity} onChange={(e) => patchItem(item.id, { quantity: e.target.value })} className={inputCls} />
+                  </Field>
+                  <Field label="Price ₹" className="col-span-2">
+                    <input type="number" min={0} value={item.unitPrice} onChange={(e) => patchItem(item.id, { unitPrice: e.target.value })} className={inputCls} />
+                  </Field>
+                  <Field label="Tax %" className="col-span-2 sm:col-span-1">
+                    <input type="number" min={0} max={100} value={item.taxPercent} onChange={(e) => patchItem(item.id, { taxPercent: e.target.value })} className={inputCls} />
+                  </Field>
                   <button
                     type="button"
-                    onClick={handleAddItem}
-                    className="px-2.5 py-1 text-xs font-semibold rounded bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                    aria-label="Remove line item"
+                    onClick={() => setItems((p) => p.filter((i) => i.id !== item.id))}
+                    className="col-span-1 flex justify-center pb-2.5 text-rose-500 hover:text-rose-700"
                   >
-                    + Add Line Item
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
+              ))}
+            </div>
 
-                {billItems.map((item, idx) => (
-                  <div
-                    key={item.id}
-                    className="grid grid-cols-12 gap-2 items-center p-2.5 rounded-lg border bg-slate-50/50 dark:bg-slate-800/40"
-                  >
-                    <div className="col-span-6">
-                      <input
-                        type="text"
-                        value={item.description}
-                        onChange={(e) => {
-                          const updated = [...billItems];
-                          updated[idx].description = e.target.value;
-                          setBillItems(updated);
-                        }}
-                        className="w-full p-1.5 rounded border bg-white dark:bg-slate-900"
-                      />
-                    </div>
-                    <div className="col-span-2">
-                      <input
-                        type="number"
-                        placeholder="Qty"
-                        value={item.quantity}
-                        onChange={(e) => {
-                          const updated = [...billItems];
-                          updated[idx].quantity = parseInt(e.target.value) || 1;
-                          setBillItems(updated);
-                        }}
-                        className="w-full p-1.5 rounded border bg-white dark:bg-slate-900 text-center font-mono"
-                      />
-                    </div>
-                    <div className="col-span-3">
-                      <input
-                        type="number"
-                        placeholder="Price"
-                        value={item.unitPrice}
-                        onChange={(e) => {
-                          const updated = [...billItems];
-                          updated[idx].unitPrice = parseFloat(e.target.value) || 0;
-                          setBillItems(updated);
-                        }}
-                        className="w-full p-1.5 rounded border bg-white dark:bg-slate-900 text-right font-mono"
-                      />
-                    </div>
-                    <div className="col-span-1 flex justify-center">
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem(item.id)}
-                        className="text-rose-500 hover:text-rose-700"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Discount / Concession (₹)">
+                <input type="number" min={0} value={discount} onChange={(e) => setDiscount(e.target.value)} className={inputCls} />
+              </Field>
+              <Field label="Amount Received Now (₹)">
+                <input type="number" min={0} placeholder={`Full: ${total}`} value={received} onChange={(e) => setReceived(e.target.value)} className={inputCls} />
+              </Field>
+            </div>
 
-              {/* Automatic Calculation Summary Box */}
-              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 space-y-1.5 text-right font-mono">
-                <div className="flex justify-between">
-                  <span className="font-sans text-slate-500">Subtotal:</span>
-                  <span className="font-bold">{formatCurrency(subtotal)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="font-sans text-slate-500">Concession / Discount:</span>
-                  <input
-                    type="number"
-                    value={discountAmount}
-                    onChange={(e) => setDiscountAmount(parseFloat(e.target.value) || 0)}
-                    className="w-28 p-1 rounded border text-right font-mono bg-white dark:bg-slate-900"
-                  />
-                </div>
-                <div className="flex justify-between text-sm font-bold text-slate-900 dark:text-slate-100 pt-2 border-t border-slate-200 dark:border-slate-700">
-                  <span className="font-sans">Net Total Payable:</span>
-                  <span className="text-emerald-600">{formatCurrency(totalAmount)}</span>
-                </div>
-              </div>
+            <Details
+              rows={[
+                ["Subtotal", formatCurrency(subtotal)],
+                ["Tax", formatCurrency(tax)],
+                ["Net Total Payable", formatCurrency(total)],
+                ["Balance Due", formatCurrency(Math.max(0, total - (paidNow || 0)))],
+              ]}
+            />
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowNewBillModal(false)}
-                  className="px-4 py-2 rounded-lg border font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-6 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 shadow-xs"
-                >
-                  <FileCheck2 className="w-4 h-4" /> Settle & Issue Invoice
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowNewBill(false)} className={btnSecondary}>
+                Cancel
+              </button>
+              <button type="submit" className={btnSuccess}>
+                <FileCheck2 className="w-4 h-4" /> Issue Invoice
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
-      {/* Printable Invoice Modal Preview */}
-      {previewInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 shadow-2xl text-xs space-y-6 my-8">
-            <div className="flex items-start justify-between border-b pb-4 border-slate-200 dark:border-slate-800">
-              <div>
-                <h2 className="text-xl font-bold tracking-tight text-blue-600">NuvertOS Healthcare</h2>
-                <p className="text-slate-500 text-[11px]">Apex Super-Speciality Hospital & Research Centre</p>
-                <p className="text-slate-400 text-[10px]">GSTIN: 27AABCN8891P1ZX • Bandra West, Mumbai</p>
-              </div>
-              <div className="text-right">
-                <p className="font-mono font-bold text-sm">{previewInvoice.billNumber}</p>
-                <p className="text-slate-400">Date: {previewInvoice.billingDate}</p>
-                <StatusBadge status={previewInvoice.status} />
-              </div>
+      {preview && (
+        <Modal title={`Invoice ${preview.billNumber}`} wide onClose={() => setPreviewId(null)}>
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="font-bold text-sm">{preview.patientName}</p>
+              <p className="font-mono text-slate-500">
+                {preview.uhid} • {preview.patientMobile}
+              </p>
+              <p className="text-slate-500">
+                {formatDate(preview.billingDate)} • {preview.department} • {preview.paymentMethod}
+              </p>
             </div>
-
-            <div className="grid grid-cols-2 gap-4 bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl">
-              <div>
-                <p className="text-slate-400 text-[10px] uppercase font-bold">Billed To (Patient):</p>
-                <p className="font-bold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
-                  {previewInvoice.patientName}
-                </p>
-                <p className="font-mono text-slate-500">UHID: {previewInvoice.uhid}</p>
-                <p className="text-slate-500">Mobile: {previewInvoice.patientMobile}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-slate-400 text-[10px] uppercase font-bold">Payment Mode:</p>
-                <p className="font-semibold text-slate-800 dark:text-slate-200 mt-0.5">
-                  {previewInvoice.paymentMethod}
-                </p>
-                <p className="text-slate-400 mt-1">Counter: Cashier Desk #03</p>
-              </div>
-            </div>
-
+            <StatusBadge status={preview.status} variant={statusVariant(preview.status)} />
+          </div>
+          <div className="overflow-x-auto">
             <table className="w-full text-left">
               <thead className="border-b text-slate-500">
                 <tr>
-                  <th className="py-2">Item Description</th>
+                  <th className="py-2">Item</th>
                   <th className="py-2 text-center">Qty</th>
                   <th className="py-2 text-right">Unit Price</th>
-                  <th className="py-2 text-right">Total</th>
+                  <th className="py-2 text-right">Tax</th>
+                  <th className="py-2 text-right">Amount</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {previewInvoice.items.map((it, i) => (
-                  <tr key={i}>
+                {preview.items.map((it, i) => (
+                  <tr key={`${it.description}-${i}`}>
                     <td className="py-2.5 font-medium">{it.description}</td>
                     <td className="py-2.5 text-center font-mono">{it.quantity}</td>
                     <td className="py-2.5 text-right font-mono">{formatCurrency(it.unitPrice)}</td>
-                    <td className="py-2.5 text-right font-mono font-bold">
-                      {formatCurrency(it.quantity * it.unitPrice)}
-                    </td>
+                    <td className="py-2.5 text-right font-mono">{it.taxPercent}%</td>
+                    <td className="py-2.5 text-right font-mono font-bold">{formatCurrency(it.total)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-
-            <div className="border-t pt-3 flex justify-between items-center text-sm font-bold">
-              <span>Grand Total Amount:</span>
-              <span className="font-mono text-blue-600 text-lg">
-                {formatCurrency(previewInvoice.totalAmount)}
-              </span>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 no-print">
-              <button
-                onClick={() => setPreviewInvoice(null)}
-                className="px-4 py-2 rounded-lg border font-semibold"
-              >
-                Close
-              </button>
-              <button
-                onClick={() => window.print()}
-                className="px-5 py-2 rounded-lg bg-blue-600 text-white font-semibold flex items-center gap-1.5"
-              >
-                <Printer className="w-4 h-4" /> Print Thermal / A4 Receipt
-              </button>
-            </div>
           </div>
-        </div>
+          <Details
+            rows={[
+              ["Subtotal", formatCurrency(preview.subtotal)],
+              ["Tax", formatCurrency(preview.tax)],
+              ["Discount", formatCurrency(preview.discount)],
+              ["Grand Total", formatCurrency(preview.totalAmount)],
+              ["Paid", formatCurrency(preview.paidAmount)],
+              ["Balance Due", formatCurrency(preview.outstandingAmount)],
+            ]}
+          />
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <button onClick={() => setPreviewId(null)} className={btnSecondary}>
+              Close
+            </button>
+            {preview.outstandingAmount > 0 && (
+              <Link href="/billing/payments" className={btnSuccess}>
+                Collect Payment
+              </Link>
+            )}
+            <button onClick={() => printInvoice(preview)} className={btnPrimary}>
+              <Printer className="w-4 h-4" /> Print Invoice
+            </button>
+          </div>
+        </Modal>
       )}
     </DashboardShell>
   );

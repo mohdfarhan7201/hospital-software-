@@ -4,6 +4,9 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
+import { usePatients } from "@/lib/collections";
+import { canAccess } from "@/config/navigation";
+import { resetDemoData } from "@/lib/store";
 import {
   Menu,
   Sun,
@@ -19,6 +22,7 @@ import {
   PanelLeft,
   PanelLeftClose,
   Plus,
+  RotateCcw,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useHospital } from "@/contexts/HospitalContext";
@@ -91,6 +95,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   const handleBranchSwitch = (bId: string) => {
     setBranch(bId);
     setShowBranchMenu(false);
+    const branch = branches.find((b) => b.id === bId);
+    if (branch) toast.success(`Switched to ${branch.name}`);
   };
 
   const quickJumpRoutes = [
@@ -104,9 +110,40 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     { title: "Pharmacy Dispense & Sales", href: "/pharmacy/sales", tag: "Pharmacy" },
   ];
 
-  const filteredQuickJumps = quickJumpRoutes.filter((r) =>
-    r.title.toLowerCase().includes(searchQuery.toLowerCase())
+  const [patients] = usePatients();
+  const query = searchQuery.trim().toLowerCase();
+  const patientJumps = query
+    ? patients
+        .filter((p) => `${p.fullName} ${p.uhid} ${p.mobile}`.toLowerCase().includes(query))
+        .slice(0, 6)
+        .map((p) => ({ title: `${p.fullName} (${p.uhid})`, href: `/patients/${p.uhid}`, tag: "Patient" }))
+    : [];
+  const moduleJumps = quickJumpRoutes.filter((r) => r.title.toLowerCase().includes(query));
+  const filteredQuickJumps = [...patientJumps, ...moduleJumps].filter((r) =>
+    canAccess(user.role, r.href)
   );
+
+  const openSearch = () => {
+    setSearchQuery("");
+    setShowSearchModal(true);
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchQuery("");
+        setShowSearchModal(true);
+      } else if (e.key === "Escape") {
+        setShowSearchModal(false);
+        setShowRoleMenu(false);
+        setShowBranchMenu(false);
+        setShowNotifMenu(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   return (
     <>
@@ -139,7 +176,11 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           {/* Hospital / Branch Selector Dropdown */}
           <div className="relative">
             <button
-              onClick={() => setShowBranchMenu(!showBranchMenu)}
+              onClick={() => {
+                setShowRoleMenu(false);
+                setShowNotifMenu(false);
+                setShowBranchMenu(!showBranchMenu);
+              }}
               className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--muted)] transition-colors"
             >
               <Building className="w-3.5 h-3.5 text-[var(--primary)]" />
@@ -181,15 +222,15 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 
           {/* Global Search Trigger (Desktop) */}
           <button
-            onClick={() => setShowSearchModal(true)}
+            onClick={openSearch}
             className="hidden lg:flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--muted)] w-64 justify-between transition-colors"
           >
             <div className="flex items-center gap-2">
               <Search className="w-3.5 h-3.5" />
-              <span>Search patient, doctor, test...</span>
+              <span>Search patient or module...</span>
             </div>
             <kbd className="px-1.5 py-0.5 text-[10px] bg-[var(--muted)] text-[var(--muted-foreground)] rounded font-mono border border-[var(--border)]">
-              ⌘K
+              Ctrl K
             </kbd>
           </button>
         </div>
@@ -198,7 +239,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         <div className="flex items-center gap-1.5 sm:gap-2.5">
           {/* Mobile Search Trigger Icon */}
           <button
-            onClick={() => setShowSearchModal(true)}
+            onClick={openSearch}
             className="flex lg:hidden p-2 rounded-lg text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] transition-colors border border-[var(--border)] bg-[var(--card)]"
             title="Quick Search"
             aria-label="Quick Search"
@@ -207,6 +248,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           </button>
 
           {/* Quick Register Patient Button (Desktop & Tablet) */}
+          {canAccess(user.role, "/patients/new") && (
           <Link
             href="/patients/new"
             className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--primary)] hover:opacity-90 text-white shadow-xs transition-opacity"
@@ -214,6 +256,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             <Plus className="w-4 h-4" />
             <span>New Patient</span>
           </Link>
+          )}
 
           {/* GLOBAL THEME TOGGLE BUTTON (Prominent & Universal) */}
           <button
@@ -238,7 +281,11 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           {/* Notifications Popover */}
           <div className="relative">
             <button
-              onClick={() => setShowNotifMenu(!showNotifMenu)}
+              onClick={() => {
+                setShowRoleMenu(false);
+                setShowBranchMenu(false);
+                setShowNotifMenu(!showNotifMenu);
+              }}
               className="relative p-2 rounded-lg text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] transition-colors border border-[var(--border)] bg-[var(--card)]"
               title="Notifications & Alerts"
             >
@@ -304,7 +351,11 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           {/* User Profile & Demo Role Switcher */}
           <div className="relative">
             <button
-              onClick={() => setShowRoleMenu(!showRoleMenu)}
+              onClick={() => {
+                setShowNotifMenu(false);
+                setShowBranchMenu(false);
+                setShowRoleMenu(!showRoleMenu);
+              }}
               className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-[var(--muted)] transition-colors border border-[var(--border)] bg-[var(--card)]"
             >
               {user.photoUrl ? (
@@ -362,6 +413,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                 </div>
 
                 <div className="border-t border-[var(--border)] pt-1 mt-1">
+                  {canAccess(user.role, "/settings/hospital") && (
                   <Link
                     href="/settings/hospital"
                     onClick={() => setShowRoleMenu(false)}
@@ -370,6 +422,14 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                     <User className="w-3.5 h-3.5 text-[var(--muted-foreground)]" />
                     Account Settings
                   </Link>
+                  )}
+                  <button
+                    onClick={resetDemoData}
+                    className="w-full text-left px-3 py-2 text-xs flex items-center gap-2 hover:bg-[var(--muted)] text-[var(--foreground)]"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[var(--muted-foreground)]" />
+                    Reset Demo Data
+                  </button>
                   <button
                     onClick={() => {
                       logout();
@@ -398,7 +458,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               <Search className="w-4 h-4 text-[var(--muted-foreground)]" />
               <input
                 type="text"
-                placeholder="Search patient, module, doctor, or test..."
+                placeholder="Search patient name, UHID, mobile or module..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 autoFocus

@@ -1,10 +1,11 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { useHospital } from "@/contexts/HospitalContext";
-import { CheckCircle2, Phone, XCircle, AlertCircle } from "lucide-react";
+import { CheckCircle2, Phone, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
 export default function UnconfirmedAppointmentsPage() {
@@ -16,10 +17,11 @@ export default function UnconfirmedAppointmentsPage() {
 
   const handleConfirm = (id: string, name: string) => {
     confirmAppointment(id);
-    toast.success(`Appointment confirmed for ${name}. Token dispatched via SMS/WhatsApp.`);
+    toast.success(`Appointment confirmed for ${name}. It is now on the confirmed schedule.`);
   };
 
   const handleReject = (id: string) => {
+    if (!window.confirm("Decline this booking request?")) return;
     rejectAppointment(id);
     toast.error("Appointment reservation declined.");
   };
@@ -33,7 +35,7 @@ export default function UnconfirmedAppointmentsPage() {
           { label: "Unconfirmed Bookings" },
         ]}
         title="Unconfirmed Patient Bookings & Web Enquiries"
-        description="Verify patient mobile details, confirm time slots, and dispatch confirmation notifications."
+        description="Verify patient mobile details, then confirm or decline the requested slot."
       />
 
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs p-5">
@@ -52,7 +54,9 @@ export default function UnconfirmedAppointmentsPage() {
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-                      {item.patientName}
+                      <Link href={`/patients/${item.uhid}`} className="hover:text-blue-600">
+                        {item.patientName}
+                      </Link>
                     </h3>
                     <span className="font-mono text-slate-500">({item.uhid})</span>
                   </div>
@@ -67,9 +71,9 @@ export default function UnconfirmedAppointmentsPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 self-end md:self-center">
+                <div className="flex flex-wrap items-center gap-2 self-end md:self-center">
                   <a
-                    href={`tel:${item.patientMobile}`}
+                    href={`tel:${item.patientMobile.replace(/\s/g, "")}`}
                     className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-200 flex items-center gap-1 font-semibold"
                   >
                     <Phone className="w-3.5 h-3.5 text-blue-600" /> Call {item.patientMobile}

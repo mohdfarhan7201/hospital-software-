@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
 import {
   Users,
@@ -13,23 +13,16 @@ import {
   ArrowUpRight,
   Plus,
   Stethoscope,
-  Building2,
   Calendar,
   AlertTriangle,
   CheckCircle,
   Video,
   FileText,
   FlaskConical,
-  Droplet,
   ShieldCheck,
   Receipt,
   Package,
-  HeartPulse,
-  Eye,
-  Check,
   ArrowRight,
-  UserCheck,
-  Sparkles,
   DollarSign,
 } from "lucide-react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
@@ -41,90 +34,133 @@ import {
   RevenueBarChart,
   DepartmentPieChart,
 } from "@/components/dashboard/DashboardCharts";
-import { mockAppointments, mockBeds, mockPatients, mockDoctors } from "@/data/mockData";
+import { RoleLink, addDays, isInQueue, isWaiting } from "@/components/dashboard/shared";
+import {
+  useAppointments,
+  useBeds,
+  useClaims,
+  useInvoices,
+  useLabRequests,
+  useMedicines,
+  usePatients,
+  useSurgeries,
+} from "@/lib/collections";
+import { todayISO } from "@/lib/store";
+import { Appointment } from "@/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCurrency } from "@/lib/utils";
 import { toast } from "sonner";
 
 export default function MainDashboardPage() {
   const { user } = useAuth();
-  const [appointments, setAppointments] = useState(mockAppointments);
+  const [appointments, setAppointments] = useAppointments();
+  const [beds] = useBeds();
+  const [patients] = usePatients();
+  const [invoices] = useInvoices();
+  const [medicines] = useMedicines();
+  const [labRequests] = useLabRequests();
+  const [surgeries] = useSurgeries();
+  const [claims] = useClaims();
+
+  const setStatus = (id: string, status: Appointment["status"]) =>
+    setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
 
   const handleCallNext = (id: string, name: string) => {
-    setAppointments((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, status: "In Consultation" } : a))
+    const target = appointments.find((a) => a.id === id);
+    const busy = appointments.find(
+      (a) => a.id !== id && a.doctorId === target?.doctorId && a.status === "In Consultation"
     );
+    if (busy) {
+      toast.error(`${busy.doctorName} is still with ${busy.patientName}. Complete that consultation first.`);
+      return;
+    }
+    setStatus(id, "In Consultation");
     toast.success(`Token called: ${name} is now In Consultation`);
   };
 
   const handleComplete = (id: string, name: string) => {
-    setAppointments((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, status: "Completed" } : a))
-    );
+    setStatus(id, "Completed");
     toast.success(`Consultation completed for ${name}`);
   };
 
-  const occupiedBeds = mockBeds.filter((b) => b.status === "Occupied").length;
-  const totalBeds = mockBeds.length;
-  const occupancyPercent = Math.round((occupiedBeds / totalBeds) * 100);
+  const today = todayISO();
+  const queue = appointments.filter(isInQueue);
+  const occupiedBeds = beds.filter((b) => b.status === "Occupied").length;
+  const availableBeds = beds.filter((b) => b.status === "Available").length;
+  const totalBeds = beds.length;
+  const occupancyPercent = totalBeds ? Math.round((occupiedBeds / totalBeds) * 100) : 0;
+  const billable = invoices.filter((i) => i.status !== "Cancelled" && i.status !== "Refunded");
+  const collected = billable.reduce((sum, i) => sum + i.paidAmount, 0);
+  const outstanding = billable.reduce((sum, i) => sum + i.outstandingAmount, 0);
+  const openSurgeries = surgeries.filter((s) => s.status !== "Completed");
+  const emptyRow = (text: string) => (
+    <p className="py-6 text-center text-xs text-[var(--muted-foreground)]">{text}</p>
+  );
 
   // ==========================================
   // 1. DOCTOR WORKSTATION DASHBOARD
   // ==========================================
   if (user.role === "Doctor") {
+    const mine = queue.filter((a) => a.doctorName === user.name);
+    const waiting = mine.filter(isWaiting);
+    const done = mine.filter((a) => a.status === "Completed");
+    const virtual = appointments.filter(
+      (a) =>
+        a.doctorName === user.name &&
+        a.visitType === "Virtual Consultation" &&
+        a.status !== "Cancelled" &&
+        a.status !== "Completed"
+    );
+    const mySurgeries = openSurgeries.filter((s) => s.leadSurgeon === user.name);
     return (
       <DashboardShell>
         <PageHeader
           title={`Doctor Clinical Console: ${user.name}`}
-          description={`Speciality: ${user.department || "Cardiology"} • OPD Chamber 101 • Active In-Session`}
+          description={`Speciality: ${user.department || "Cardiology"} • OPD Chamber 101`}
         >
-          <Link
+          <RoleLink
             href="/opd/flowboard"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--primary)] hover:opacity-90 text-white shadow-xs transition-opacity"
           >
             <Stethoscope className="w-4 h-4" />
             <span>OPD Flowboard</span>
-          </Link>
-          <Link
+          </RoleLink>
+          <RoleLink
             href="/appointments/virtual-clinic"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--muted)] transition-colors"
           >
             <Video className="w-3.5 h-3.5 text-blue-500" />
             <span>Virtual Clinic (Telehealth)</span>
-          </Link>
+          </RoleLink>
         </PageHeader>
 
         {/* Doctor KPIs */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           <StatCard
             title="OPD Patients Waiting"
-            value="8 Waiting"
-            subtitle="Next Token: TK-102 (Vikramaditya)"
-            trend={{ value: 4, isPositive: true }}
+            value={waiting.length}
+            subtitle={waiting[0] ? `Next: ${waiting[0].tokenNumber} (${waiting[0].patientName})` : "No one waiting"}
             icon={Users}
             iconColor="blue"
           />
           <StatCard
             title="Completed Consults"
-            value="16 Done"
-            subtitle="Average 9.2 mins/patient"
-            trend={{ value: 12, isPositive: true }}
+            value={done.length}
+            subtitle={`${mine.length} tokens in your queue`}
             icon={CheckCircle}
             iconColor="emerald"
           />
           <StatCard
             title="Virtual Consultations"
-            value="3 Sessions"
-            subtitle="Next video consult @ 03:00 PM"
-            trend={{ value: 1, isPositive: true }}
+            value={virtual.length}
+            subtitle={virtual[0] ? `Next: ${virtual[0].timeSlot}` : "None scheduled"}
             icon={Video}
             iconColor="purple"
           />
           <StatCard
-            title="OT Procedures Today"
-            value="1 Surgery"
-            subtitle="Coronary Angioplasty (04:30 PM)"
-            trend={{ value: 0, isPositive: true }}
+            title="Open OT Procedures"
+            value={mySurgeries.length}
+            subtitle={mySurgeries[0]?.surgeryName ?? "None scheduled"}
             icon={Scissors}
             iconColor="amber"
           />
@@ -137,7 +173,7 @@ export default function MainDashboardPage() {
             <div className="flex items-center justify-between pb-4 border-b border-[var(--border)]">
               <div>
                 <h3 className="font-bold text-sm text-[var(--foreground)]">
-                  My Outpatient Queue (Today's Tokens)
+                  My Outpatient Queue (Open Tokens)
                 </h3>
                 <p className="text-xs text-[var(--muted-foreground)]">
                   Click 'Call Inside' to begin clinical encounter & e-prescription
@@ -149,7 +185,8 @@ export default function MainDashboardPage() {
             </div>
 
             <div className="divide-y divide-[var(--border)] mt-2">
-              {appointments.slice(0, 5).map((apt) => (
+              {mine.length === 0 && emptyRow("No open tokens assigned to you.")}
+              {mine.map((apt) => (
                 <div key={apt.id} className="py-3 flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
                     <span className="font-mono font-bold text-xs px-2 py-1 rounded bg-[var(--muted)] text-[var(--foreground)] border border-[var(--border)]">
@@ -170,7 +207,7 @@ export default function MainDashboardPage() {
 
                   <div className="flex items-center gap-2">
                     <StatusBadge status={apt.status} />
-                    {apt.status === "Confirmed" && (
+                    {isWaiting(apt) && (
                       <button
                         onClick={() => handleCallNext(apt.id, apt.patientName)}
                         className="px-2.5 py-1 text-xs font-semibold rounded bg-[var(--primary)] text-white hover:opacity-90"
@@ -208,15 +245,17 @@ export default function MainDashboardPage() {
                 Live Telehealth Virtual Room
               </h4>
               <p className="text-xs text-[var(--muted-foreground)] mb-3">
-                Patient Rajesh Sharma is connected in the virtual waiting lobby.
+                {virtual[0]
+                  ? `${virtual[0].patientName} is booked for ${virtual[0].appointmentDate}, ${virtual[0].timeSlot}.`
+                  : "No virtual sessions are assigned to you right now."}
               </p>
-              <Link
+              <RoleLink
                 href="/appointments/virtual-clinic"
                 className="w-full py-2 rounded-lg bg-[var(--primary)] text-white text-xs font-bold flex items-center justify-center gap-2 hover:opacity-90"
               >
                 <span>Launch Virtual Clinic Console</span>
                 <ArrowRight className="w-4 h-4" />
-              </Link>
+              </RoleLink>
             </div>
 
             <div className="bg-[var(--card)] rounded-xl border border-[var(--border)] p-4 shadow-xs">
@@ -224,30 +263,30 @@ export default function MainDashboardPage() {
                 Doctor Shortcuts
               </h4>
               <div className="grid grid-cols-2 gap-2 text-xs">
-                <Link
+                <RoleLink
                   href="/prescriptions"
                   className="p-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] text-[var(--foreground)] font-medium text-center"
                 >
                   Write Rx
-                </Link>
-                <Link
+                </RoleLink>
+                <RoleLink
                   href="/radiology/reports"
                   className="p-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] text-[var(--foreground)] font-medium text-center"
                 >
                   PACS Imaging
-                </Link>
-                <Link
+                </RoleLink>
+                <RoleLink
                   href="/operation-theatre/calendar"
                   className="p-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] text-[var(--foreground)] font-medium text-center"
                 >
                   OT Schedule
-                </Link>
-                <Link
+                </RoleLink>
+                <RoleLink
                   href="/discharge"
                   className="p-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] text-[var(--foreground)] font-medium text-center"
                 >
                   Discharge Summary
-                </Link>
+                </RoleLink>
               </div>
             </div>
           </div>
@@ -260,58 +299,58 @@ export default function MainDashboardPage() {
   // 2. RECEPTIONIST DASHBOARD
   // ==========================================
   if (user.role === "Receptionist") {
+    const registeredToday = patients.filter((p) => p.registrationDate === today).length;
+    const confirmed = appointments.filter((a) => a.status === "Confirmed").length;
+    const unconfirmed = appointments.filter((a) => a.status === "Unconfirmed").length;
+    const inConsult = queue.filter((a) => a.status === "In Consultation").length;
     return (
       <DashboardShell>
         <PageHeader
           title={`Front Desk & Reception: ${user.name}`}
           description="Patient registration, OPD appointment scheduling, token generation, and bed availability."
         >
-          <Link
+          <RoleLink
             href="/patients/new"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white shadow-xs"
           >
             <Plus className="w-4 h-4" />
             <span>New Patient Registration</span>
-          </Link>
-          <Link
+          </RoleLink>
+          <RoleLink
             href="/appointments"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--muted)]"
           >
             <Calendar className="w-3.5 h-3.5 text-blue-500" />
             <span>Book Appointment</span>
-          </Link>
+          </RoleLink>
         </PageHeader>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           <StatCard
             title="Today's Registrations"
-            value="28 Patients"
-            subtitle="Walk-in + Online OPD"
-            trend={{ value: 15, isPositive: true }}
+            value={registeredToday}
+            subtitle={`${patients.length} patients on record`}
             icon={Users}
             iconColor="blue"
           />
           <StatCard
             title="Confirmed Appointments"
-            value="64 Scheduled"
-            subtitle="18 Consultations Ongoing"
-            trend={{ value: 8, isPositive: true }}
+            value={confirmed}
+            subtitle={`${unconfirmed} awaiting confirmation`}
             icon={Calendar}
             iconColor="emerald"
           />
           <StatCard
-            title="Pending Tokens"
-            value="14 in Lobby"
-            subtitle="Avg Wait: 12 minutes"
-            trend={{ value: -3, isPositive: true }}
+            title="Waiting Tokens"
+            value={queue.filter(isWaiting).length}
+            subtitle={`${inConsult} in consultation`}
             icon={Clock}
             iconColor="purple"
           />
           <StatCard
             title="Vacant IPD Beds"
-            value={`${totalBeds - occupiedBeds} Vacant Beds`}
-            subtitle="Ready for Emergency Admission"
-            trend={{ value: 2, isPositive: true }}
+            value={availableBeds}
+            subtitle={`${occupiedBeds} of ${totalBeds} occupied`}
             icon={BedDouble}
             iconColor="amber"
           />
@@ -323,14 +362,15 @@ export default function MainDashboardPage() {
             <h3 className="font-bold text-sm text-[var(--foreground)]">
               Front Desk OPD Token Queue & Token Status
             </h3>
-            <Link href="/queue" className="text-xs text-[var(--primary)] font-semibold hover:underline">
+            <RoleLink href="/queue" className="text-xs text-[var(--primary)] font-semibold hover:underline">
               Full Queue Manager →
-            </Link>
+            </RoleLink>
           </div>
 
           <div className="divide-y divide-[var(--border)] mt-2">
-            {appointments.map((apt) => (
-              <div key={apt.id} className="py-3 flex items-center justify-between">
+            {queue.length === 0 && emptyRow("No open tokens. Book an appointment to start the queue.")}
+            {queue.map((apt) => (
+              <div key={apt.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
                   <span className="font-mono font-bold text-xs px-2 py-1 rounded bg-[var(--muted)] text-[var(--primary)] border border-[var(--border)]">
                     {apt.tokenNumber}
@@ -358,59 +398,60 @@ export default function MainDashboardPage() {
   // 3. NURSE DASHBOARD
   // ==========================================
   if (user.role === "Nurse") {
+    const inpatients = beds.filter((b) => b.patient);
+    const vitalsDue = inpatients.filter((b) => {
+      const p = patients.find((x) => x.uhid === b.patient?.uhid);
+      return !p?.medicalSummary?.recentVitals?.recordedAt?.startsWith(today);
+    }).length;
     return (
       <DashboardShell>
         <PageHeader
           title={`Nursing Station & Ward Care: ${user.name}`}
           description="Inpatient bed monitoring, vital signs roster, Medication Administration (MAR), and nurse notes."
         >
-          <Link
+          <RoleLink
             href="/clinical/vitals"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white shadow-xs"
           >
             <Activity className="w-4 h-4" />
             <span>Record Patient Vitals</span>
-          </Link>
-          <Link
+          </RoleLink>
+          <RoleLink
             href="/wards/roster"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--muted)]"
           >
             <BedDouble className="w-3.5 h-3.5 text-purple-500" />
             <span>IPD Bed Roster</span>
-          </Link>
+          </RoleLink>
         </PageHeader>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           <StatCard
             title="Inpatients in Ward"
-            value="18 Patients"
-            subtitle="Coronary ICU & General Wards"
-            trend={{ value: 2, isPositive: true }}
+            value={inpatients.length}
+            subtitle={`${occupiedBeds} of ${totalBeds} beds occupied`}
             icon={BedDouble}
             iconColor="blue"
           />
           <StatCard
-            title="Pending Vitals Due"
-            value="6 Patients"
-            subtitle="Hourly BP / SpO2 Checks"
-            trend={{ value: 3, isPositive: false }}
+            title="Vitals Due Today"
+            value={vitalsDue}
+            subtitle={"Inpatients without vitals today"}
             icon={Activity}
             iconColor="purple"
           />
           <StatCard
-            title="Medications Due (MAR)"
-            value="12 Doses"
-            subtitle="Scheduled at 02:00 PM Round"
-            trend={{ value: 5, isPositive: true }}
-            icon={Pill}
+            title="Beds Being Cleaned"
+            value={beds.filter((b) => b.status === "Cleaning").length}
+            subtitle={`${availableBeds} beds available`}
+            icon={CheckCircle}
             iconColor="emerald"
           />
           <StatCard
-            title="Pending Doctor Rounds"
-            value="3 Consultants"
-            subtitle="Dr. Arvind Swamy @ 03:30 PM"
-            trend={{ value: 0, isPositive: true }}
-            icon={Stethoscope}
+            title="Open OT Procedures"
+            value={openSurgeries.length}
+            subtitle={openSurgeries[0]?.patientName ?? "None scheduled"}
+            icon={Scissors}
             iconColor="amber"
           />
         </div>
@@ -421,7 +462,7 @@ export default function MainDashboardPage() {
             Live Ward Bed Status & Nursing Roster
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {mockBeds.slice(0, 6).map((bed) => (
+            {beds.map((bed) => (
               <div
                 key={bed.id}
                 className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition-colors"
@@ -433,14 +474,14 @@ export default function MainDashboardPage() {
                   <StatusBadge status={bed.status} />
                 </div>
                 <p className="font-bold text-xs text-[var(--foreground)] truncate">
-                  {bed.patient ? bed.patient.name : "Available / Vacant"}
+                  {bed.patient ? bed.patient.name : bed.status === "Available" ? "Vacant" : bed.status}
                 </p>
                 <p className="text-[11px] text-[var(--muted-foreground)]">
                   {bed.wardName} • {bed.type}
                 </p>
                 {bed.patient && (
                   <div className="mt-2.5 pt-2 border-t border-[var(--border)] flex items-center justify-between text-[11px]">
-                    <span className="text-[var(--muted-foreground)]">Admitted by: {bed.patient.doctorName}</span>
+                    <span className="text-[var(--muted-foreground)] truncate">Under: {bed.patient.doctorName}</span>
                     <Link
                       href={`/patients/${bed.patient.uhid}`}
                       className="text-[var(--primary)] font-bold hover:underline"
@@ -461,58 +502,56 @@ export default function MainDashboardPage() {
   // 4. ACCOUNTANT DASHBOARD
   // ==========================================
   if (user.role === "Accountant") {
+    const unpaid = billable.filter((i) => i.outstandingAmount > 0);
+    const openClaims = claims.filter((c) => c.status !== "Settled" && c.status !== "Rejected");
     return (
       <DashboardShell>
         <PageHeader
           title={`Billing, Cashier & Finance: ${user.name}`}
           description="Cash counter receipts, digital settlements, insurance TPA claims, and day accounts closing."
         >
-          <Link
+          <RoleLink
             href="/billing"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white shadow-xs"
           >
             <Receipt className="w-4 h-4" />
             <span>Generate New Bill</span>
-          </Link>
-          <Link
+          </RoleLink>
+          <RoleLink
             href="/finance/accounts-closing"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--muted)]"
           >
             <CheckCircle className="w-3.5 h-3.5 text-emerald-500" />
             <span>Daily Accounts Closing</span>
-          </Link>
+          </RoleLink>
         </PageHeader>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           <StatCard
-            title="Today's Total Collections"
-            value="₹8,42,850"
-            subtitle="Cash ₹1.4L • UPI ₹3.8L • TPA ₹3.2L"
-            trend={{ value: 8.4, isPositive: true }}
+            title="Total Collections"
+            value={formatCurrency(collected)}
+            subtitle={`${billable.length} invoices raised`}
             icon={IndianRupee}
             iconColor="emerald"
           />
           <StatCard
-            title="Outstanding Invoices"
-            value="₹2,14,000"
-            subtitle="12 Unpaid Inpatient Invoices"
-            trend={{ value: -4.2, isPositive: false }}
+            title="Outstanding Amount"
+            value={formatCurrency(outstanding)}
+            subtitle={`${unpaid.length} unpaid or part-paid invoices`}
             icon={Receipt}
             iconColor="amber"
           />
           <StatCard
-            title="Pending TPA Claims"
-            value="7 Claims"
-            subtitle="₹4,95,000 Under Review"
-            trend={{ value: 2, isPositive: true }}
+            title="Open TPA Claims"
+            value={openClaims.length}
+            subtitle={`${formatCurrency(openClaims.reduce((s, c) => s + c.claimAmount, 0))} claimed`}
             icon={ShieldCheck}
             iconColor="blue"
           />
           <StatCard
-            title="Petty Cash Balance"
-            value="₹45,200"
-            subtitle="₹4,800 Disbursed Today"
-            trend={{ value: 0, isPositive: true }}
+            title="Today's Collections"
+            value={formatCurrency(billable.filter((i) => i.billingDate === today).reduce((s, i) => s + i.paidAmount, 0))}
+            subtitle={"From invoices dated today"}
             icon={DollarSign}
             iconColor="purple"
           />
@@ -531,18 +570,18 @@ export default function MainDashboardPage() {
               Financial Actions & GST Reports
             </h3>
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <Link href="/billing/payments" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold">
+              <RoleLink href="/billing/payments" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold">
                 Payment Collection (POS)
-              </Link>
-              <Link href="/billing/refunds" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold">
+              </RoleLink>
+              <RoleLink href="/billing/refunds" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold">
                 Process Patient Refund
-              </Link>
-              <Link href="/insurance/claims" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold">
+              </RoleLink>
+              <RoleLink href="/insurance/claims" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold">
                 Insurance Claims Desk
-              </Link>
-              <Link href="/reports/gst" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold">
+              </RoleLink>
+              <RoleLink href="/reports/gst" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold">
                 GST GSTR-1 & B2B Reports
-              </Link>
+              </RoleLink>
             </div>
           </div>
         </div>
@@ -554,58 +593,63 @@ export default function MainDashboardPage() {
   // 5. PHARMACIST DASHBOARD
   // ==========================================
   if (user.role === "Pharmacist") {
+    const lowStock = medicines.filter((m) => m.stockQty <= m.reorderLevel);
+    const expiring = medicines.filter((m) => m.expiryDate <= addDays(today, 90));
+    const toDispense = patients
+      .flatMap((p) => p.prescriptionsList ?? [])
+      .filter((rx) => rx.medicines.some((m) => m.status !== "Dispensed")).length;
+    const pharmacyBilled = billable
+      .flatMap((i) => i.items)
+      .filter((item) => item.category === "Pharmacy")
+      .reduce((sum, item) => sum + item.total, 0);
     return (
       <DashboardShell>
         <PageHeader
           title={`Central Pharmacy & Dispensing: ${user.name}`}
           description="Doctor e-prescription dispensing, counter sales, stock batch alerts, and expiry management."
         >
-          <Link
+          <RoleLink
             href="/pharmacy/sales"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white shadow-xs"
           >
             <Pill className="w-4 h-4" />
             <span>Counter POS Sale</span>
-          </Link>
-          <Link
+          </RoleLink>
+          <RoleLink
             href="/inventory/expiry"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--muted)]"
           >
             <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
-            <span>Expiry Warnings (3)</span>
-          </Link>
+            <span>Expiry Warnings ({expiring.length})</span>
+          </RoleLink>
         </PageHeader>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           <StatCard
             title="Prescriptions to Dispense"
-            value="9 Pending"
-            subtitle="OPD & IPD Doctor Orders"
-            trend={{ value: 4, isPositive: true }}
+            value={toDispense}
+            subtitle={"With undispensed medicines"}
             icon={Pill}
             iconColor="blue"
           />
           <StatCard
-            title="Today's Pharmacy Sales"
-            value="₹1,24,600"
-            subtitle="42 Invoices Cleared"
-            trend={{ value: 14.2, isPositive: true }}
+            title="Pharmacy Billing"
+            value={formatCurrency(pharmacyBilled)}
+            subtitle={"Medicine items on invoices"}
             icon={IndianRupee}
             iconColor="emerald"
           />
           <StatCard
             title="Low Stock Medicines"
-            value="6 Items"
-            subtitle="Below Reorder Threshold"
-            trend={{ value: -2, isPositive: false }}
+            value={lowStock.length}
+            subtitle={lowStock[0]?.name ?? "All above reorder level"}
             icon={Package}
             iconColor="amber"
           />
           <StatCard
-            title="Near-Expiry Batches"
-            value="3 Batches"
-            subtitle="Expiring in < 30 Days"
-            trend={{ value: 0, isPositive: false }}
+            title="Expired / Near Expiry"
+            value={expiring.length}
+            subtitle={"Within 90 days"}
             icon={AlertTriangle}
             iconColor="rose"
           />
@@ -617,18 +661,18 @@ export default function MainDashboardPage() {
             Dispensing & Stock Operations
           </h3>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-            <Link href="/pharmacy/medicines" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
+            <RoleLink href="/pharmacy/medicines" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
               Medicine Catalog
-            </Link>
-            <Link href="/inventory/stock" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
+            </RoleLink>
+            <RoleLink href="/inventory/stock" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
               Batch Stock Ledger
-            </Link>
-            <Link href="/inventory/indents" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
+            </RoleLink>
+            <RoleLink href="/inventory/indents" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
               Ward Indent Requests
-            </Link>
-            <Link href="/pharmacy/purchases" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
+            </RoleLink>
+            <RoleLink href="/pharmacy/purchases" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
               Purchase Orders
-            </Link>
+            </RoleLink>
           </div>
         </div>
       </DashboardShell>
@@ -639,61 +683,77 @@ export default function MainDashboardPage() {
   // 6. LAB TECHNICIAN DASHBOARD
   // ==========================================
   if (user.role === "Lab Technician") {
+    const count = (...statuses: string[]) => labRequests.filter((r) => statuses.includes(r.status)).length;
     return (
       <DashboardShell>
         <PageHeader
           title={`Clinical Laboratory & Diagnostics: ${user.name}`}
           description="Specimen collection, auto-analyzer queues, diagnostic result entry, and blood bank status."
         >
-          <Link
+          <RoleLink
             href="/laboratory/samples"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white shadow-xs"
           >
             <FlaskConical className="w-4 h-4" />
             <span>Sample Collection</span>
-          </Link>
-          <Link
+          </RoleLink>
+          <RoleLink
             href="/laboratory/results"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--muted)]"
           >
             <FileText className="w-3.5 h-3.5 text-blue-500" />
             <span>Enter Results</span>
-          </Link>
+          </RoleLink>
         </PageHeader>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           <StatCard
             title="Samples Pending Collection"
-            value="14 Samples"
-            subtitle="Blood, Urine & Biopsy"
-            trend={{ value: 3, isPositive: true }}
+            value={count("Sample Pending")}
+            subtitle={`${labRequests.length} requests in total`}
             icon={FlaskConical}
             iconColor="blue"
           />
           <StatCard
-            title="Analyzers In-Progress"
-            value="22 Tests"
-            subtitle="Sysmex & Cobas Analyzers"
-            trend={{ value: 6, isPositive: true }}
+            title="Samples In Progress"
+            value={count("Sample Collected", "Processing")}
+            subtitle={"Collected or processing"}
             icon={Activity}
             iconColor="purple"
           />
           <StatCard
-            title="Results Pending Sign-off"
-            value="7 Reports"
-            subtitle="Requires Pathologist Review"
-            trend={{ value: -1, isPositive: true }}
+            title="Completed Reports"
+            value={count("Completed")}
+            subtitle={"Ready to print"}
             icon={CheckCircle}
             iconColor="emerald"
           />
           <StatCard
-            title="Blood Bank Units"
-            value="24 Units"
-            subtitle="Ready for Emergency Crossmatch"
-            trend={{ value: 0, isPositive: true }}
-            icon={Droplet}
+            title="Critical Alerts"
+            value={count("Critical Alert")}
+            subtitle={"Needs immediate attention"}
+            icon={AlertTriangle}
             iconColor="rose"
           />
+        </div>
+
+        <div className="bg-[var(--card)] rounded-xl border border-[var(--border)] p-5 shadow-xs mb-6">
+          <h3 className="font-bold text-sm text-[var(--foreground)] mb-3">Lab Worklist</h3>
+          <div className="divide-y divide-[var(--border)]">
+            {labRequests.length === 0 && emptyRow("No lab requests.")}
+            {labRequests.map((r) => (
+              <div key={r.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <p className="font-bold text-[var(--foreground)]">
+                    {r.patientName}{" "}
+                    <span className="font-mono font-normal text-[var(--muted-foreground)]">{r.requestNumber}</span>
+                  </p>
+                  <p className="text-[11px] text-[var(--muted-foreground)]">{r.tests.join(", ")}</p>
+                </div>
+                <StatusBadge status={r.status} />
+              </div>
+            ))}
+          </div>
         </div>
 
         <div className="bg-[var(--card)] rounded-xl border border-[var(--border)] p-5 shadow-xs mb-6">
@@ -701,18 +761,18 @@ export default function MainDashboardPage() {
             Diagnostic Laboratory Shortcuts
           </h3>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-            <Link href="/laboratory/tests" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
+            <RoleLink href="/laboratory/tests" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
               Test Directory Master
-            </Link>
-            <Link href="/laboratory/reports" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
+            </RoleLink>
+            <RoleLink href="/laboratory/reports" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
               Print Lab Reports
-            </Link>
-            <Link href="/blood-bank/inventory" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
+            </RoleLink>
+            <RoleLink href="/blood-bank/inventory" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
               Blood Bank Stock
-            </Link>
-            <Link href="/radiology/requests" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
+            </RoleLink>
+            <RoleLink href="/radiology/requests" className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] font-semibold text-center">
               Radiology Worklist
-            </Link>
+            </RoleLink>
           </div>
         </div>
       </DashboardShell>
@@ -728,59 +788,55 @@ export default function MainDashboardPage() {
         title={user.role === "Super Admin" ? "Super Admin Enterprise Master Dashboard" : "Executive Hospital Overview"}
         description={`Logged in as ${user.name} (${user.role}) • Complete hospital operational, clinical, and financial oversight.`}
       >
-        <Link
+        <RoleLink
           href="/patients/new"
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--primary)] hover:opacity-90 text-white shadow-xs transition-opacity"
         >
           <Plus className="w-4 h-4" />
           <span>Register Patient</span>
-        </Link>
-        <Link
+        </RoleLink>
+        <RoleLink
           href="/billing"
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--muted)] transition-colors"
         >
           <IndianRupee className="w-3.5 h-3.5 text-emerald-500" />
           <span>New Invoice</span>
-        </Link>
+        </RoleLink>
       </PageHeader>
 
       {/* KPI Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <StatCard
-          title="Bed Occupancy"
-          value={`${occupiedBeds}/${totalBeds} Beds`}
-          subtitle={`${occupancyPercent}% occupancy active`}
-          trend={{ value: 3.5, isPositive: true }}
-          icon={BedDouble}
-          iconColor="blue"
-        />
-        <StatCard
-          title="OPD Consultations"
-          value="184 Today"
-          subtitle="42 In Queue, 128 Done"
-          trend={{ value: 12.0, isPositive: true }}
-          icon={Activity}
-          iconColor="emerald"
-        />
-        <StatCard
-          title="Surgeries Today"
-          value="14 Slates"
-          subtitle="6 Major, 8 Daycare"
-          trend={{ value: -2.0, isPositive: false }}
-          icon={Scissors}
-          iconColor="purple"
-        />
-        <StatCard
-          title="Gross Collections"
-          value="₹8,42,850"
-          subtitle="UPI 42%, TPA 38%, Cash 20%"
-          trend={{ value: 8.4, isPositive: true }}
-          icon={IndianRupee}
-          iconColor="amber"
-        />
-      </div>
+          <StatCard
+            title="Bed Occupancy"
+            value={`${occupiedBeds}/${totalBeds} Beds`}
+            subtitle={`${occupancyPercent}% occupied`}
+            icon={BedDouble}
+            iconColor="blue"
+          />
+          <StatCard
+            title="OPD Tokens"
+            value={queue.length}
+            subtitle={`${queue.filter(isWaiting).length} waiting, ${queue.filter((a) => a.status === "Completed").length} done`}
+            icon={Activity}
+            iconColor="emerald"
+          />
+          <StatCard
+            title="Open Surgeries"
+            value={openSurgeries.length}
+            subtitle={`${surgeries.length} on the OT list`}
+            icon={Scissors}
+            iconColor="purple"
+          />
+          <StatCard
+            title="Gross Collections"
+            value={formatCurrency(collected)}
+            subtitle={`${formatCurrency(outstanding)} outstanding`}
+            icon={IndianRupee}
+            iconColor="amber"
+          />
+        </div>
 
-      {/* Analytical Charts */}
+        {/* Analytical Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
         <div className="lg:col-span-2 bg-[var(--card)] rounded-xl border border-[var(--border)] p-5 shadow-xs">
           <div className="flex items-center justify-between mb-4">
@@ -789,7 +845,7 @@ export default function MainDashboardPage() {
                 Weekly Clinical Throughput
               </h3>
               <p className="text-xs text-[var(--muted-foreground)]">
-                OPD Outpatient Consultations vs IPD Inpatient Admissions
+                OPD Consultations vs IPD Admissions (sample weekly trend)
               </p>
             </div>
             <div className="flex items-center gap-4 text-xs">
@@ -809,16 +865,16 @@ export default function MainDashboardPage() {
         <div className="bg-[var(--card)] rounded-xl border border-[var(--border)] p-5 shadow-xs flex flex-col justify-between">
           <div>
             <h3 className="font-bold text-sm text-[var(--foreground)] mb-1">
-              Departmental Bed Allocation
+              Bed Allocation by Category
             </h3>
             <p className="text-xs text-[var(--muted-foreground)] mb-4">
-              Distribution of active inpatient beds
+              Distribution of hospital beds
             </p>
             <DepartmentPieChart />
           </div>
           <div className="pt-4 border-t border-[var(--border)] flex items-center justify-between text-xs">
             <span className="text-[var(--muted-foreground)]">Total Capacity</span>
-            <span className="font-bold text-[var(--foreground)]">{totalBeds} Operational Beds</span>
+            <span className="font-bold text-[var(--foreground)]">{totalBeds} Beds</span>
           </div>
         </div>
       </div>
@@ -834,13 +890,13 @@ export default function MainDashboardPage() {
               Real-time patient queue, token sequence, and clinical consult status
             </p>
           </div>
-          <Link
+          <RoleLink
             href="/opd/flowboard"
             className="text-xs font-semibold text-[var(--primary)] hover:underline flex items-center gap-1"
           >
             <span>Open OPD Flowboard</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
-          </Link>
+          </RoleLink>
         </div>
 
         <div className="overflow-x-auto">
@@ -857,7 +913,12 @@ export default function MainDashboardPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
-              {appointments.slice(0, 6).map((apt) => (
+              {queue.length === 0 && (
+                <tr>
+                  <td colSpan={7}>{emptyRow("No open tokens.")}</td>
+                </tr>
+              )}
+              {queue.map((apt) => (
                 <tr
                   key={apt.id}
                   className="hover:bg-[var(--muted)]/50 transition-colors"
@@ -885,7 +946,7 @@ export default function MainDashboardPage() {
                   </td>
                   <td className="py-3 px-3 text-right">
                     <div className="flex items-center justify-end gap-1.5">
-                      {apt.status === "Confirmed" && (
+                      {isWaiting(apt) && (
                         <button
                           onClick={() => handleCallNext(apt.id, apt.patientName)}
                           className="px-2.5 py-1 rounded bg-[var(--primary)] text-white hover:opacity-90 font-semibold"

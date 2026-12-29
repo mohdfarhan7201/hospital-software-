@@ -1,97 +1,69 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { Scissors, CheckCircle, Clock } from "lucide-react";
-
-interface OTRoom {
-  id: string;
-  name: string;
-  speciality: string;
-  hvacAirPressure: string;
-  equipment: string[];
-  status: "Active" | "Cleaning" | "Ready";
-}
-
-const otSuites: OTRoom[] = [
-  {
-    id: "ot-1",
-    name: "OT Suite 01",
-    speciality: "Orthopaedics & Joint Replacement",
-    hvacAirPressure: "Positive Pressure Laminar Airflow (HEPA 99.99%)",
-    equipment: ["Brainlab Navigation System", "Stryker Ortho Power Tools", "C-Arm Fluoroscopy"],
-    status: "Ready",
-  },
-  {
-    id: "ot-2",
-    name: "OT Suite 02",
-    speciality: "Laparoscopic & Minimally Invasive Surgery",
-    hvacAirPressure: "Positive Pressure Cleanroom Class 100",
-    equipment: ["Karl Storz 4K Laparoscopy Tower", "Olympus Thunderbeat Energy Device"],
-    status: "Active",
-  },
-  {
-    id: "ot-3",
-    name: "OT Suite 03",
-    speciality: "Neurosurgery & Spine Centre",
-    hvacAirPressure: "Positive Laminar Airflow",
-    equipment: ["Zeiss Kinevo 900 Surgical Microscope", "Medtronic StealthStation S8"],
-    status: "Ready",
-  },
-  {
-    id: "ot-4",
-    name: "Minor OT & Daycare Surgery",
-    speciality: "Plastic & Minor Trauma Procedures",
-    hvacAirPressure: "Standard Clean Air",
-    equipment: ["Electrocautery", "Minor Procedure Sets"],
-    status: "Cleaning",
-  },
-];
+import { useSurgeries } from "@/lib/collections";
+import { toast } from "sonner";
+import { useAccess, cardCls, btnSecondary } from "@/app/ipd/_shared";
+import { otRooms, useRoomCleaning, roomStatus } from "../_ot";
 
 export default function OTRoomsPage() {
+  const [surgeries] = useSurgeries();
+  const [cleaning, setCleaning] = useRoomCleaning();
+  const { crumb } = useAccess();
+
+  const setRoomCleaning = (name: string, value: boolean) => {
+    setCleaning((prev) => ({ ...prev, [name]: value }));
+    toast.success(value ? `${name} sent for cleaning.` : `${name} is cleaned and ready.`);
+  };
+
   return (
     <DashboardShell>
       <PageHeader
-        breadcrumbs={[
-          { label: "NuvertOS", href: "/dashboard" },
-          { label: "Operation Theatre", href: "/operation-theatre" },
-          { label: "Surgical Suites" },
-        ]}
+        breadcrumbs={[{ label: "NuvertOS", href: "/dashboard" }, crumb("Operation Theatre", "/operation-theatre"), { label: "Surgical Suites" }]}
         title="Operation Theatre (OT) Suites & Infrastructure"
-        description="Air handling units (AHU), laminar airflow sterility ratings, biomedical equipment, and cleanroom readiness."
+        description="Airflow ratings, biomedical equipment and cleanroom readiness."
       />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {otSuites.map((ot) => (
-          <div
-            key={ot.id}
-            className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-3"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">{ot.name}</h3>
-                <p className="text-xs text-blue-600 dark:text-blue-400 font-semibold">{ot.speciality}</p>
+        {otRooms.map((ot) => {
+          const status = roomStatus(ot.name, surgeries, cleaning);
+          const active = surgeries.find((s) => s.otRoom === ot.name && s.status === "In Progress");
+          return (
+            <div key={ot.name} className={`${cardCls} p-5 space-y-3 text-xs`}>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-sm">{ot.name}</h3>
+                  <p className="text-blue-600 font-semibold">{ot.speciality}</p>
+                </div>
+                <StatusBadge status={status} />
               </div>
-              <StatusBadge status={ot.status} />
+              {active && (
+                <p className="font-semibold text-rose-600">
+                  In surgery: {active.surgeryName} — {active.patientName}
+                </p>
+              )}
+              <p className="text-slate-500">
+                <strong>HVAC:</strong> {ot.hvac}
+              </p>
+              <div>
+                <span className="font-bold">Biomedical Equipment:</span>
+                <ul className="list-disc list-inside text-slate-500">
+                  {ot.equipment.map((eq) => (
+                    <li key={eq}>{eq}</li>
+                  ))}
+                </ul>
+              </div>
+              {status !== "Active" && (
+                <button type="button" onClick={() => setRoomCleaning(ot.name, status === "Ready")} className={btnSecondary}>
+                  {status === "Ready" ? "Send to Cleaning" : "Mark Cleaned & Ready"}
+                </button>
+              )}
             </div>
-
-            <p className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800 p-2.5 rounded-lg border border-slate-100 dark:border-slate-800">
-              <strong>HVAC:</strong> {ot.hvacAirPressure}
-            </p>
-
-            <div className="text-xs space-y-1">
-              <span className="font-bold text-slate-700 dark:text-slate-300">Biomedical Equipment:</span>
-              <ul className="list-disc list-inside text-slate-600 dark:text-slate-400">
-                {ot.equipment.map((eq, i) => (
-                  <li key={i}>{eq}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </DashboardShell>
   );

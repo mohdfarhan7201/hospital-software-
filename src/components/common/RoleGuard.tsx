@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { ShieldAlert, ArrowLeft, Home, RefreshCw } from "lucide-react";
+import { ShieldAlert, Home } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { UserRole } from "@/types";
 
@@ -12,7 +12,7 @@ interface RoleGuardProps {
 }
 
 export const RoleGuard: React.FC<RoleGuardProps> = ({ allowedRoles, children }) => {
-  const { user, setUserRole } = useAuth();
+  const { user } = useAuth();
 
   // Super Admin has unrestricted access to all modules
   if (user.role === "Super Admin" || allowedRoles.includes(user.role)) {
@@ -54,12 +54,6 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ allowedRoles, children }) 
           >
             <Home className="w-3.5 h-3.5" /> Return to My Dashboard
           </Link>
-          <button
-            onClick={() => setUserRole("Super Admin")}
-            className="w-full py-2 px-3 rounded-lg border border-[var(--border)] hover:bg-[var(--muted)] text-[var(--foreground)] text-xs font-medium flex items-center justify-center gap-1.5"
-          >
-            <RefreshCw className="w-3.5 h-3.5 text-[var(--primary)]" /> Switch to Super Admin
-          </button>
         </div>
       </div>
     </div>

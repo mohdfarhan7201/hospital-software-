@@ -1,9 +1,16 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
-import { mockPatients, mockDoctors } from "@/data/mockData";
+import { StatusBadge } from "@/components/common/StatusBadge";
+import { BookAppointmentModal } from "@/components/dashboard/BookAppointmentModal";
+import { Avatar, RoleLink, useCan } from "@/components/dashboard/shared";
+import { useAuth } from "@/contexts/AuthContext";
+import { useAppointments, useDoctors, usePatients } from "@/lib/collections";
+import { newId, todayISO, useStore } from "@/lib/store";
+import { formatDate } from "@/lib/utils";
+import { Appointment } from "@/types";
 import {
   Video,
   VideoOff,
@@ -13,226 +20,306 @@ import {
   MessageSquare,
   FileText,
   User,
-  Heart,
-  Share2,
   Send,
   Pill,
+  Plus,
 } from "lucide-react";
 import { toast } from "sonner";
 
-export default function VirtualClinicPage() {
-  const patient = mockPatients[1]; // Ananya Sen
-  const doctor = mockDoctors[3]; // Dr. Meenakshi Sundaram
+type ChatMessage = { id: string; sender: string; time: string; text: string };
+const NO_CHATS: Record<string, ChatMessage[]> = {};
+const NO_NOTES: Record<string, string> = {};
 
-  const [inCall, setInCall] = useState(true);
+/** Mounted only while the call is live, so it restarts from zero. */
+function CallTimer() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return (
+    <>
+      {pad(Math.floor(seconds / 60))}:{pad(seconds % 60)}
+    </>
+  );
+}
+
+export default function VirtualClinicPage() {
+  const [appointments, setAppointments] = useAppointments();
+  const [patients, setPatients] = usePatients();
+  const [doctors] = useDoctors();
+  const { user } = useAuth();
+  const can = useCan();
+  const [chats, setChats] = useStore("virtualClinicChats", NO_CHATS);
+  const [savedNotes, setSavedNotes] = useStore("virtualClinicNotes", NO_NOTES);
+
+  const [selectedId, setSelectedId] = useState("");
+  const [callId, setCallId] = useState<string | null>(null);
   const [micOn, setMicOn] = useState(true);
   const [videoOn, setVideoOn] = useState(true);
   const [chatMessage, setChatMessage] = useState("");
-  const [chatList, setChatList] = useState([
-    { sender: "Doctor", time: "10:02 AM", text: "Good morning Ananya, how are your BP readings today?" },
-    { sender: "Patient", time: "10:03 AM", text: "Hello Doctor, morning reading was 128/82 mmHg. Feeling much better." },
-  ]);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [booking, setBooking] = useState(false);
+
+  const sessions = appointments.filter((a) => a.visitType === "Virtual Consultation" && a.status !== "Cancelled");
+  const session =
+    sessions.find((a) => a.id === selectedId) ?? sessions.find((a) => a.status !== "Completed") ?? sessions[0];
+  const patient = patients.find((p) => p.uhid === session?.uhid);
+  const doctor = doctors.find((d) => d.id === session?.doctorId);
+  const inCall = !!session && callId === session.id;
+  const chat = session ? (chats[session.id] ?? []) : [];
+  const note = session ? (drafts[session.id] ?? savedNotes[session.id] ?? "") : "";
+  const clinical = can("/clinical/notes");
+
+  const setStatus = (id: string, status: Appointment["status"]) =>
+    setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
+
+  const startCall = () => {
+    if (!session) return;
+    setCallId(session.id);
+    setMicOn(true);
+    setVideoOn(true);
+    if (session.status !== "Completed") setStatus(session.id, "In Consultation");
+  };
+
+  const endCall = () => {
+    if (!session) return;
+    setCallId(null);
+    setStatus(session.id, "Completed");
+    toast.info("Consultation ended and marked Completed.");
+  };
 
   const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatMessage.trim()) return;
-    setChatList([...chatList, { sender: "Doctor", time: "10:05 AM", text: chatMessage }]);
+    if (!session || !chatMessage.trim()) return;
+    const message = {
+      id: newId("msg"),
+      sender: user.name,
+      time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+      text: chatMessage.trim(),
+    };
+    setChats((prev) => ({ ...prev, [session.id]: [...(prev[session.id] ?? []), message] }));
     setChatMessage("");
   };
 
-  const handleEndCall = () => {
-    setInCall(false);
-    toast.info("Telemedicine consultation ended. Summary saved to EMR.");
+  const saveNote = () => {
+    if (!session || !patient) return;
+    if (!note.trim()) {
+      toast.error("Write a note before saving.");
+      return;
+    }
+    setSavedNotes((prev) => ({ ...prev, [session.id]: note.trim() }));
+    const entry = {
+      id: `vc-${session.id}`,
+      date: todayISO(),
+      doctorName: session.doctorName,
+      department: session.department,
+      diagnosis: `Telemedicine consultation: ${session.reason}`,
+      icd10: "Not coded",
+      treatmentPlan: note.trim(),
+    };
+    setPatients((prev) =>
+      prev.map((p) =>
+        p.id === patient.id
+          ? { ...p, clinicalNotesList: [entry, ...(p.clinicalNotesList ?? []).filter((n) => n.id !== entry.id)] }
+          : p
+      )
+    );
+    toast.success("Note saved to the patient record.");
   };
+
+  const card = "bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs";
 
   return (
     <DashboardShell>
       <PageHeader
         breadcrumbs={[
           { label: "NuvertOS", href: "/dashboard" },
-          { label: "Appointments", href: "/appointments" },
+          { label: "Appointments", href: can("/appointments") ? "/appointments" : undefined },
           { label: "Virtual Clinic (Telemedicine)" },
         ]}
         title="Telemedicine & Virtual Clinic Console"
-        description="Encrypted WebRTC high-definition virtual consultation session with integrated EHR and e-prescribing."
-      />
+        description="Virtual consultation room (demo video feed) with patient record and session notes."
+      >
+        <button
+          onClick={() => setBooking(true)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+        >
+          <Plus className="w-4 h-4" /> Book Virtual Session
+        </button>
+      </PageHeader>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Main Video Call Area */}
-        <div className="lg:col-span-2 space-y-4">
-          <div className="relative aspect-video rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden shadow-2xl flex items-center justify-center text-white">
-            {inCall ? (
-              <>
-                {videoOn ? (
-                  <div className="relative w-full h-full flex items-center justify-center bg-black overflow-hidden">
-                    <img
-                      src="https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=800&auto=format&fit=crop&q=80"
-                      alt={patient.fullName}
-                      className="w-full h-full object-cover filter brightness-95"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/30 pointer-events-none" />
-                    <div className="absolute bottom-16 left-6 text-white">
-                      <p className="text-base font-bold drop-shadow-md">{patient.fullName}</p>
-                      <span className="text-xs text-emerald-400 mt-0.5 flex items-center gap-1.5 font-medium">
-                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                        Live Encrypted HD Video (1080p • 08:42 mins)
-                      </span>
+      {!session ? (
+        <div className={`${card} text-center text-xs text-slate-400 py-12`}>
+          No virtual consultations yet. Book one with visit type &ldquo;Virtual Consultation&rdquo;.
+        </div>
+      ) : (
+        <>
+          <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
+            <label className="font-semibold text-slate-600 dark:text-slate-300">Session:</label>
+            <select
+              aria-label="Session"
+              value={session.id}
+              onChange={(e) => {
+                setSelectedId(e.target.value);
+                setChatMessage("");
+              }}
+              className="max-w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            >
+              {sessions.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.tokenNumber} • {a.patientName} • {formatDate(a.appointmentDate)} {a.timeSlot}
+                </option>
+              ))}
+            </select>
+            <StatusBadge status={session.status} />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 space-y-4">
+              <div className="relative min-h-[260px] sm:aspect-video rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden flex items-center justify-center text-white">
+                {inCall ? (
+                  <>
+                    {videoOn ? (
+                      <div className="text-center">
+                        <Avatar name={session.patientName} src={patient?.photoUrl} className="w-28 h-28 rounded-full text-3xl mx-auto" />
+                        <p className="mt-3 text-base font-bold">{session.patientName}</p>
+                      </div>
+                    ) : (
+                      <div className="text-center text-slate-400">
+                        <VideoOff className="w-12 h-12 mx-auto mb-2 opacity-50" />
+                        <p className="text-xs">Camera Feed Disabled</p>
+                      </div>
+                    )}
+                    <span className="absolute top-4 left-4 text-xs text-emerald-400 font-medium">
+                      ● Live <CallTimer />
+                      {!micOn && " • Muted"}
+                    </span>
+                    <div className="absolute top-4 right-4 flex items-center gap-2 bg-black/70 rounded-xl px-3 py-2">
+                      <Avatar name={session.doctorName.replace("Dr. ", "")} src={doctor?.photoUrl} className="w-8 h-8 rounded-full text-[10px]" />
+                      <p className="text-[10px] font-bold">{session.doctorName}</p>
                     </div>
-                  </div>
+                    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-slate-900/90 px-5 py-2.5 rounded-full border border-slate-700">
+                      <button
+                        onClick={() => setMicOn(!micOn)}
+                        className={`p-3 rounded-full ${micOn ? "bg-slate-800 hover:bg-slate-700" : "bg-rose-600"}`}
+                        title={micOn ? "Mute Microphone" : "Unmute Microphone"}
+                      >
+                        {micOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+                      </button>
+                      <button
+                        onClick={() => setVideoOn(!videoOn)}
+                        className={`p-3 rounded-full ${videoOn ? "bg-slate-800 hover:bg-slate-700" : "bg-rose-600"}`}
+                        title={videoOn ? "Turn Camera Off" : "Turn Camera On"}
+                      >
+                        {videoOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
+                      </button>
+                      <button onClick={endCall} className="p-3 rounded-full bg-rose-600 hover:bg-rose-700" title="End Consultation">
+                        <PhoneOff className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </>
                 ) : (
-                  <div className="text-center text-slate-400">
-                    <VideoOff className="w-12 h-12 mx-auto mb-2 opacity-50" />
-                    <p className="text-xs">Camera Feed Disabled</p>
+                  <div className="text-center p-6 space-y-3">
+                    <p className="text-sm font-semibold">
+                      {session.status === "Completed" ? "Consultation Completed" : `${session.patientName} is scheduled`}
+                    </p>
+                    <button onClick={startCall} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+                      {session.status === "Completed" ? "Reconnect Room" : "Start Consultation"}
+                    </button>
                   </div>
                 )}
+              </div>
 
-                {/* Self View (Doctor Picture-in-Picture) */}
-                <div className="absolute top-4 right-4 w-36 sm:w-48 aspect-video rounded-xl bg-black border-2 border-zinc-700 shadow-2xl overflow-hidden group">
-                  <img
-                    src="https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=300&auto=format&fit=crop&q=80"
-                    alt={doctor.name}
-                    className="w-full h-full object-cover"
+              {clinical && (
+                <div className={card}>
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 mb-2 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-blue-600" />
+                    Clinical Consultation Notes
+                  </h3>
+                  <textarea
+                    rows={3}
+                    aria-label="Consultation notes"
+                    placeholder="Record chief complaints, findings, and follow-up advice..."
+                    value={note}
+                    onChange={(e) => setDrafts({ ...drafts, [session.id]: e.target.value })}
+                    className="w-full text-xs p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                   />
-                  <div className="absolute bottom-0 inset-x-0 bg-black/75 px-2 py-1">
-                    <p className="text-[10px] font-bold text-white truncate">{doctor.name}</p>
-                    <p className="text-[9px] text-zinc-300 truncate">{doctor.department}</p>
+                  <div className="flex flex-wrap justify-end gap-2 mt-2">
+                    <RoleLink
+                      href="/prescriptions"
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white flex items-center gap-1"
+                    >
+                      <Pill className="w-3.5 h-3.5" /> Write E-Prescription
+                    </RoleLink>
+                    <button onClick={saveNote} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white">
+                      Save to Patient Record
+                    </button>
                   </div>
                 </div>
-
-                {/* Call Control Toolbar */}
-                <div className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-slate-900/90 backdrop-blur-md px-5 py-2.5 rounded-full border border-slate-700 shadow-2xl">
-                  <button
-                    onClick={() => setMicOn(!micOn)}
-                    className={`p-3 rounded-full transition-all ${
-                      micOn ? "bg-slate-800 hover:bg-slate-700 text-white" : "bg-rose-600 text-white"
-                    }`}
-                    title={micOn ? "Mute Microphone" : "Unmute Microphone"}
-                  >
-                    {micOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-                  </button>
-
-                  <button
-                    onClick={() => setVideoOn(!videoOn)}
-                    className={`p-3 rounded-full transition-all ${
-                      videoOn ? "bg-slate-800 hover:bg-slate-700 text-white" : "bg-rose-600 text-white"
-                    }`}
-                    title={videoOn ? "Turn Camera Off" : "Turn Camera On"}
-                  >
-                    {videoOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
-                  </button>
-
-                  <button
-                    onClick={() => toast.info("Screen sharing initiated.")}
-                    className="p-3 rounded-full bg-slate-800 hover:bg-slate-700 text-white transition-all"
-                    title="Share Screen / Report"
-                  >
-                    <Share2 className="w-4 h-4" />
-                  </button>
-
-                  <button
-                    onClick={handleEndCall}
-                    className="p-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white shadow-lg transition-all"
-                    title="End Consultation"
-                  >
-                    <PhoneOff className="w-4 h-4" />
-                  </button>
-                </div>
-              </>
-            ) : (
-              <div className="text-center p-6 space-y-3">
-                <p className="text-sm font-semibold">Consultation Ended</p>
-                <button
-                  onClick={() => setInCall(true)}
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
-                >
-                  Reconnect Room
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Quick Doctor Clinical Notes Bar */}
-          <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-            <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 mb-2 flex items-center gap-1.5">
-              <FileText className="w-3.5 h-3.5 text-blue-600" />
-              Live Clinical Consultation Notes
-            </h3>
-            <textarea
-              rows={3}
-              placeholder="Record chief complaints, telemedicine findings, and follow-up advice..."
-              defaultValue="Patient doing well on Labetalol 100mg. BP within normal range. Fetal movements satisfactory. Advised repeat NST in 1 week."
-              className="w-full text-xs p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-            />
-            <div className="flex justify-end gap-2 mt-2">
-              <button
-                onClick={() => toast.success("E-Prescription Rx dispatched to patient mobile")}
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white flex items-center gap-1"
-              >
-                <Pill className="w-3.5 h-3.5" /> Dispatch E-Prescription
-              </button>
+              )}
             </div>
-          </div>
-        </div>
 
-        {/* Right: Patient EHR & Tele-Chat */}
-        <div className="space-y-4">
-          <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs text-xs space-y-2">
-            <h3 className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-              <User className="w-3.5 h-3.5 text-blue-600" />
-              Patient Profile
-            </h3>
-            <p className="font-semibold text-sm">{patient.fullName}</p>
-            <p className="text-slate-500">
-              UHID: {patient.uhid} • {patient.age}Y / {patient.gender}
-            </p>
-            <p className="text-slate-500">Known Diagnosis: {patient.medicalSummary?.chronicConditions?.[0]}</p>
-          </div>
+            <div className="space-y-4">
+              <div className={`${card} text-xs space-y-2`}>
+                <h3 className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-blue-600" />
+                  Patient Profile
+                </h3>
+                <p className="font-semibold text-sm">{session.patientName}</p>
+                <p className="text-slate-500">
+                  UHID: {session.uhid}
+                  {patient ? ` • ${patient.age}Y / ${patient.gender}` : ""}
+                </p>
+                <p className="text-slate-500">
+                  Known Conditions: {patient?.medicalSummary?.chronicConditions?.join(", ") || "None recorded"}
+                </p>
+                <p className="text-slate-500">Reason: {session.reason}</p>
+                <RoleLink href={`/patients/${session.uhid}`} className="text-blue-600 font-semibold hover:underline">
+                  Open Patient 360 →
+                </RoleLink>
+              </div>
 
-          {/* Real-time Session Chat */}
-          <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col h-80 justify-between">
-            <div>
-              <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 mb-3 flex items-center gap-1.5">
-                <MessageSquare className="w-3.5 h-3.5 text-purple-600" />
-                Session Chat
-              </h3>
-              <div className="space-y-3 overflow-y-auto max-h-52 pr-1">
-                {chatList.map((c, i) => (
-                  <div
-                    key={i}
-                    className={`text-xs p-2 rounded-lg ${
-                      c.sender === "Doctor"
-                        ? "bg-blue-50 dark:bg-blue-950/60 ml-4 border border-blue-100 dark:border-blue-900"
-                        : "bg-slate-100 dark:bg-slate-800 mr-4"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between text-[10px] text-slate-400 mb-0.5">
-                      <span className="font-bold text-slate-700 dark:text-slate-300">{c.sender}</span>
-                      <span>{c.time}</span>
-                    </div>
-                    <p className="text-slate-800 dark:text-slate-200">{c.text}</p>
+              <div className={`${card} flex flex-col h-80 justify-between`}>
+                <div className="min-h-0 flex flex-col">
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 mb-3 flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5 text-purple-600" />
+                    Session Chat
+                  </h3>
+                  <div className="space-y-3 overflow-y-auto max-h-52 pr-1">
+                    {chat.length === 0 && <p className="text-xs text-slate-400">No messages yet.</p>}
+                    {chat.map((c) => (
+                      <div key={c.id} className="text-xs p-2 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-900">
+                        <div className="flex items-center justify-between text-[10px] text-slate-400 mb-0.5">
+                          <span className="font-bold text-slate-700 dark:text-slate-300">{c.sender}</span>
+                          <span>{c.time}</span>
+                        </div>
+                        <p className="text-slate-800 dark:text-slate-200 break-words">{c.text}</p>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                </div>
+                <form onSubmit={handleSendMessage} className="flex gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <input
+                    type="text"
+                    aria-label="Chat message"
+                    placeholder="Type message to patient..."
+                    value={chatMessage}
+                    onChange={(e) => setChatMessage(e.target.value)}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  />
+                  <button type="submit" title="Send" className="p-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white">
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                </form>
               </div>
             </div>
-
-            <form onSubmit={handleSendMessage} className="flex gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <input
-                type="text"
-                placeholder="Type message to patient..."
-                value={chatMessage}
-                onChange={(e) => setChatMessage(e.target.value)}
-                className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-              />
-              <button
-                type="submit"
-                className="p-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </form>
           </div>
-        </div>
-      </div>
+        </>
+      )}
+
+      {booking && <BookAppointmentModal onClose={() => setBooking(false)} />}
     </DashboardShell>
   );
 }

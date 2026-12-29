@@ -1,57 +1,90 @@
 "use client";
 
 import React, { useState } from "react";
+import { Moon, Sun, Sunrise, Plus, Download, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { toast } from "sonner";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
-import { StatCard } from "@/components/common/StatCard";
-import { exportToCSV } from "@/lib/utils";
-import { toast } from "sonner";
-import { Clock, Calendar, Users, Moon, Sun, Sunrise, Plus, Download } from "lucide-react";
+import { todayISO, useStore } from "@/lib/store";
+import { exportToCSV, formatDate } from "@/lib/utils";
+import { FormModal, btnPrimary, btnSecondary, cardCls } from "../../settings/_ui";
+import { shiftDate, useAllStaff } from "../_data";
 
-interface ShiftSlot {
-  id: string;
-  department: string;
-  morningStaff: string[];
-  eveningStaff: string[];
-  nightStaff: string[];
+const SLOTS = [
+  { key: "morning", label: "Morning", time: "07:00 - 15:30", icon: Sunrise, tone: "text-amber-700 dark:text-amber-300", dot: "bg-amber-500" },
+  { key: "evening", label: "Evening", time: "15:00 - 23:00", icon: Sun, tone: "text-blue-700 dark:text-blue-300", dot: "bg-blue-500" },
+  { key: "night", label: "Night", time: "22:30 - 07:30", icon: Moon, tone: "text-purple-700 dark:text-purple-300", dot: "bg-purple-500" },
+] as const;
+
+type SlotKey = (typeof SLOTS)[number]["key"];
+type Week = Record<string, Record<SlotKey, string[]>>;
+
+const UNITS = ["ICU & Critical Care", "Emergency & Trauma", "General Wards", "Operation Theatre (OT)", "Pharmacy (24x7)"];
+
+function mondayOf(iso: string) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return shiftDate(iso, -((new Date(y, m - 1, d).getDay() + 6) % 7));
 }
 
-const ROSTER_DATA: ShiftSlot[] = [
-  { id: "1", department: "ICU & Critical Care", morningStaff: ["Dr. Arvind Swamy", "Nurse Priya Thomas", "Nurse Sarah"], eveningStaff: ["Dr. Sneha Roy", "Nurse Bincy Mathew"], nightStaff: ["Dr. Farhan Qureshi", "Nurse Kavita Sharma"] },
-  { id: "2", department: "Emergency & Trauma", morningStaff: ["Dr. Vikram Seth", "Nurse Reena Kurien"], eveningStaff: ["Dr. Amit Shah", "Nurse Divya"], nightStaff: ["Dr. Rajiv Menon", "Nurse Joseph"] },
-  { id: "3", department: "General Ward (Male & Female)", morningStaff: ["Dr. Sneha Roy", "Nurse Anjali Nair"], eveningStaff: ["Dr. Rajesh", "Nurse Sarita"], nightStaff: ["Dr. Meenakshi", "Nurse Mary"] },
-  { id: "4", department: "Operation Theatre (OT)", morningStaff: ["Dr. Vikram Seth", "Dr. Meenakshi", "Nurse Bincy"], eveningStaff: ["Dr. Arvind Swamy", "Nurse Anjali"], nightStaff: ["On-Call Surgical Team"] },
-  { id: "5", department: "Pharmacy (24x7)", morningStaff: ["Sunil Narang", "Deepak"], eveningStaff: ["Ravi Kumar"], nightStaff: ["Mohit Verma"] },
-];
+const unit = (morning: string[], evening: string[], night: string[]) => ({ morning, evening, night });
+const ROSTER_SEED: Record<string, Week> = {
+  [mondayOf(todayISO())]: {
+    "ICU & Critical Care": unit(["Dr. Arvind Subramaniam", "Sister Marykutty Thomas"], ["Dr. Radhika Kulkarni"], ["Dr. Farhan Qureshi", "Nurse Kavita Sharma"]),
+    "Emergency & Trauma": unit(["Dr. Amitesh Mukherjee", "Nurse Reena Kurien"], ["Dr. Sandeep Chawla"], []),
+    "General Wards": unit(["Nurse Anjali Nair"], ["Nurse Sarita Joseph"], []),
+    "Operation Theatre (OT)": unit(["Dr. Sandeep Chawla", "Nurse Bincy Mathew"], ["Dr. Amitesh Mukherjee"], []),
+    "Pharmacy (24x7)": unit(["Deepak S. Joshi"], [], []),
+  },
+};
+
+const emptyWeek = (): Week => Object.fromEntries(UNITS.map((u) => [u, unit([], [], [])]));
 
 export default function ShiftsRosterPage() {
-  const [data, setData] = useState(ROSTER_DATA);
+  const staff = useAllStaff();
+  const [roster, setRoster] = useStore("shiftRoster", ROSTER_SEED);
+  const [weekStart, setWeekStart] = useState(() => mondayOf(todayISO()));
+  const [adding, setAdding] = useState<{ unit: string; slot: SlotKey } | null>(null);
+  const week = roster[weekStart] ?? emptyWeek();
+  const nextStart = shiftDate(weekStart, 7);
+  const total = (slot: SlotKey) => UNITS.reduce((a, u) => a + (week[u]?.[slot].length ?? 0), 0);
+
+  const setCell = (name: string, slot: SlotKey, people: string[]) => {
+    setRoster((prev) => {
+      const current = prev[weekStart] ?? emptyWeek();
+      return { ...prev, [weekStart]: { ...current, [name]: { ...current[name], [slot]: people } } };
+    });
+  };
+
+  const generateNext = () => {
+    if (!UNITS.some((u) => SLOTS.some((s) => week[u]?.[s.key].length))) return void toast.error("This week has no assignments to copy");
+    if (roster[nextStart] && !window.confirm("Next week already has a roster. Replace it with a copy of this week?")) return;
+    setRoster((prev) => ({ ...prev, [nextStart]: week }));
+    setWeekStart(nextStart);
+    toast.success(`Roster copied to week of ${formatDate(nextStart)}`);
+  };
 
   return (
     <DashboardShell>
       <PageHeader
-        title="Hospital Shift Schedule & Duty Roster"
-        description="24x7 departmental rotational shifts, on-call physician rosters, emergency coverages, and handover handshakes"
-        breadcrumbs={[
-          { label: "Dashboard", href: "/dashboard" },
-          { label: "Staff", href: "/staff" },
-          { label: "Shift Roster" },
-        ]}
+        title="Shift Schedule & Duty Roster"
+        description="Weekly departmental shift assignments"
+        breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Staff", href: "/staff" }, { label: "Shift Roster" }]}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={() => {
-                exportToCSV(data, "shift-duty-roster.csv");
-                toast.success("Shift roster schedule exported");
+                exportToCSV(
+                  UNITS.map((u) => ({ week: weekStart, unit: u, ...Object.fromEntries(SLOTS.map((s) => [s.key, (week[u]?.[s.key] ?? []).join("; ")])) })),
+                  `shift-roster-${weekStart}.csv`
+                );
+                toast.success("Shift roster exported");
               }}
-              className="px-3 py-2 text-xs font-semibold rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--background)] flex items-center gap-1.5"
+              className={btnSecondary}
             >
               <Download className="w-3.5 h-3.5" /> Export Roster
             </button>
-            <button
-              onClick={() => toast.success("New weekly shift template generated")}
-              className="px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white hover:opacity-90 flex items-center gap-1.5"
-            >
+            <button type="button" onClick={generateNext} className={btnPrimary}>
               <Plus className="w-3.5 h-3.5" /> Generate Next Week
             </button>
           </div>
@@ -59,91 +92,97 @@ export default function ShiftsRosterPage() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-        <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex items-center gap-4">
-          <div className="p-3 rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/40">
-            <Sunrise className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="text-xs text-[var(--muted-foreground)]">Morning Shift</div>
-            <div className="text-lg font-bold text-[var(--foreground)]">07:00 — 15:30</div>
-            <div className="text-xs text-emerald-600 font-medium">48 Healthcare Staff Active</div>
-          </div>
-        </div>
-
-        <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex items-center gap-4">
-          <div className="p-3 rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-950/40">
-            <Sun className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="text-xs text-[var(--muted-foreground)]">Evening Shift</div>
-            <div className="text-lg font-bold text-[var(--foreground)]">15:00 — 23:00</div>
-            <div className="text-xs text-blue-600 font-medium">34 Healthcare Staff Scheduled</div>
-          </div>
-        </div>
-
-        <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex items-center gap-4">
-          <div className="p-3 rounded-xl bg-purple-50 text-purple-600 dark:bg-purple-950/40">
-            <Moon className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="text-xs text-[var(--muted-foreground)]">Night Emergency Shift</div>
-            <div className="text-lg font-bold text-[var(--foreground)]">22:30 — 07:30</div>
-            <div className="text-xs text-purple-600 font-medium">22 Healthcare Staff Scheduled</div>
-          </div>
-        </div>
+        {SLOTS.map((s) => {
+          const Icon = s.icon;
+          return (
+            <div key={s.key} className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex items-center gap-4">
+              <Icon className={`w-6 h-6 ${s.tone}`} />
+              <div>
+                <div className="text-xs text-[var(--muted-foreground)]">{s.label} Shift</div>
+                <div className="text-lg font-bold">{s.time}</div>
+                <div className={`text-xs font-medium ${s.tone}`}>{total(s.key)} assigned this week</div>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
-      <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 shadow-sm">
-        <h3 className="text-base font-bold text-[var(--foreground)] mb-1">Weekly Departmental Shift Matrix</h3>
-        <p className="text-xs text-[var(--muted-foreground)] mb-4">Assigned physicians and nursing teams for current rotational schedule</p>
+      <div className={cardCls}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h3 className="text-base font-bold">
+            Week of {formatDate(weekStart)} – {formatDate(shiftDate(weekStart, 6))}
+          </h3>
+          <div className="flex gap-2">
+            <button type="button" aria-label="Previous week" onClick={() => setWeekStart(shiftDate(weekStart, -7))} className={btnSecondary}>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button type="button" onClick={() => setWeekStart(mondayOf(todayISO()))} className={btnSecondary}>
+              This Week
+            </button>
+            <button type="button" aria-label="Next week" onClick={() => setWeekStart(nextStart)} className={btnSecondary}>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+          <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="bg-[var(--background)] text-xs uppercase tracking-wider text-[var(--muted-foreground)] border-b border-[var(--border)]">
               <tr>
                 <th className="px-4 py-3 font-semibold">Department Unit</th>
-                <th className="px-4 py-3 font-semibold">Morning (07:00 - 15:30)</th>
-                <th className="px-4 py-3 font-semibold">Evening (15:00 - 23:00)</th>
-                <th className="px-4 py-3 font-semibold">Night (22:30 - 07:30)</th>
+                {SLOTS.map((s) => (
+                  <th key={s.key} className="px-4 py-3 font-semibold">
+                    {s.label} ({s.time})
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
-              {data.map((row) => (
-                <tr key={row.id} className="hover:bg-[var(--background)]/50 transition-colors">
-                  <td className="px-4 py-3 font-bold text-[var(--foreground)]">{row.department}</td>
-                  <td className="px-4 py-3">
-                    <div className="space-y-1">
-                      {row.morningStaff.map((s, idx) => (
-                        <div key={idx} className="text-xs font-medium text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> {s}
+              {UNITS.map((name) => (
+                <tr key={name} className="align-top">
+                  <td className="px-4 py-3 font-bold">{name}</td>
+                  {SLOTS.map((s) => {
+                    const people = week[name]?.[s.key] ?? [];
+                    return (
+                      <td key={s.key} className="px-4 py-3">
+                        <div className="space-y-1">
+                          {people.map((person) => (
+                            <div key={person} className={`text-xs font-medium ${s.tone} flex items-center gap-1.5`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} /> {person}
+                              <button type="button" aria-label={`Remove ${person}`} onClick={() => setCell(name, s.key, people.filter((p) => p !== person))} className="text-[var(--muted-foreground)] hover:text-rose-600">
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ))}
+                          <button type="button" onClick={() => setAdding({ unit: name, slot: s.key })} className="text-[11px] text-[var(--primary)] font-semibold hover:underline">
+                            + Assign
+                          </button>
                         </div>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="space-y-1">
-                      {row.eveningStaff.map((s, idx) => (
-                        <div key={idx} className="text-xs font-medium text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-blue-500" /> {s}
-                        </div>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="space-y-1">
-                      {row.nightStaff.map((s, idx) => (
-                        <div key={idx} className="text-xs font-medium text-purple-700 dark:text-purple-300 flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-purple-500" /> {s}
-                        </div>
-                      ))}
-                    </div>
-                  </td>
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      {adding && (
+        <FormModal
+          title="Assign Staff to Shift"
+          subtitle={`${adding.unit} • ${SLOTS.find((s) => s.key === adding.slot)?.label} shift`}
+          submitLabel="Assign"
+          fields={[{ name: "person", label: "Staff Member", type: "select", options: staff.map((s) => s.name), full: true }]}
+          onSubmit={(v) => {
+            const people = week[adding.unit]?.[adding.slot] ?? [];
+            if (people.includes(v.person)) return `${v.person} is already on this shift`;
+            setCell(adding.unit, adding.slot, [...people, v.person]);
+            toast.success(`${v.person} assigned`);
+          }}
+          onClose={() => setAdding(null)}
+        />
+      )}
     </DashboardShell>
   );
 }

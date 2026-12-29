@@ -4,101 +4,105 @@ import React, { useState } from "react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { toast } from "sonner";
-import { ShieldCheck, Plus, Save, RotateCcw, Check, CheckSquare, Square } from "lucide-react";
+import { canAccess } from "@/config/navigation";
+import { useStore } from "@/lib/store";
+import { UserRole } from "@/types";
+import { useAudit, useDraft } from "../_ui";
+import { ShieldCheck, Save, RotateCcw, CheckSquare, Square } from "lucide-react";
 
 interface RoleDef {
   id: string;
   name: string;
   description: string;
-  userCount: number;
-  isSystem: boolean;
+  role: UserRole;
 }
 
 const ROLES_LIST: RoleDef[] = [
-  { id: "super_admin", name: "Super Administrator", description: "Full unrestricted platform access, system configuration, audit logs, and master settings", userCount: 3, isSystem: true },
-  { id: "hospital_admin", name: "Hospital Administrator", description: "Operational oversight, HR duty rosters, facility management, and executive MIS reports", userCount: 6, isSystem: true },
-  { id: "doctor", name: "Consultant Physician / Doctor", description: "OPD consultations, clinical notes, e-prescriptions, surgical records, and patient histories", userCount: 45, isSystem: true },
-  { id: "nurse", name: "Nursing Staff", description: "Vitals recording, bedside ICU charting, nursing station orders, and medication administration", userCount: 68, isSystem: true },
-  { id: "accountant", name: "Billing & Finance Officer", description: "Invoicing, cashier receipts, refunds, deposits, TPA pre-authorization, and GST reports", userCount: 12, isSystem: true },
-  { id: "pharmacist", name: "Chief Pharmacist", description: "Formulary management, POS medicine sales, purchase indents, and expiry tracking", userCount: 8, isSystem: true },
-  { id: "receptionist", name: "Front Desk Receptionist", description: "Patient registration, appointment scheduling, token queue calling, and visitor passes", userCount: 15, isSystem: true },
-  { id: "lab_technician", name: "Laboratory Technologist", description: "Sample accessioning, analyzer result entry, test verification, and panic value alerts", userCount: 10, isSystem: true },
+  { id: "super_admin", name: "Super Administrator", description: "Full unrestricted platform access, system configuration, audit logs, and master settings", role: "Super Admin" },
+  { id: "hospital_admin", name: "Hospital Administrator", description: "Operational oversight, HR duty rosters, facility management, and executive MIS reports", role: "Hospital Admin" },
+  { id: "doctor", name: "Consultant Physician / Doctor", description: "OPD consultations, clinical notes, e-prescriptions, surgical records, and patient histories", role: "Doctor" },
+  { id: "nurse", name: "Nursing Staff", description: "Vitals recording, bedside ICU charting, nursing station orders, and medication administration", role: "Nurse" },
+  { id: "accountant", name: "Billing & Finance Officer", description: "Invoicing, cashier receipts, refunds, deposits, TPA pre-authorization, and GST reports", role: "Accountant" },
+  { id: "pharmacist", name: "Chief Pharmacist", description: "Formulary management, POS medicine sales, purchase indents, and expiry tracking", role: "Pharmacist" },
+  { id: "receptionist", name: "Front Desk Receptionist", description: "Patient registration, appointment scheduling, token queue calling, and visitor passes", role: "Receptionist" },
+  { id: "lab_technician", name: "Laboratory Technologist", description: "Sample accessioning, analyzer result entry, test verification, and panic value alerts", role: "Lab Technician" },
 ];
 
-const MODULE_LIST = [
-  { id: "patients", name: "Patient Management (Registration & 360)" },
-  { id: "appointments", name: "Appointments & Queue Tokens" },
-  { id: "clinical", name: "Clinical EMR & Doctor Notes" },
-  { id: "prescriptions", name: "E-Prescriptions & Formulary" },
-  { id: "ipd", name: "IPD Admissions & Ward Management" },
-  { id: "ot", name: "Operation Theatre (OT) & Surgeries" },
-  { id: "billing", name: "Billing, Invoicing & Cash Collections" },
-  { id: "pharmacy", name: "Pharmacy Sales & Inventory" },
-  { id: "laboratory", name: "Laboratory Tests & Pathology Results" },
-  { id: "radiology", name: "Radiology & Imaging PACS" },
-  { id: "blood_bank", name: "Blood Bank & Component Inventory" },
-  { id: "insurance", name: "Insurance & TPA Claims" },
-  { id: "reports", name: "Financial & Operational MIS Reports" },
-  { id: "staff", name: "Staff HR, Attendance & Leaves" },
-  { id: "settings", name: "System Settings & Masters" },
+const NO_USERS: { role: string }[] = [];
+
+const MODULE_LIST: { id: string; name: string; href: string }[] = [
+  { id: "patients", name: "Patient Management (Registration & 360)", href: "/patients" },
+  { id: "appointments", name: "Appointments & Queue Tokens", href: "/appointments" },
+  { id: "clinical", name: "Clinical EMR & Doctor Notes", href: "/clinical" },
+  { id: "prescriptions", name: "E-Prescriptions & Formulary", href: "/prescriptions" },
+  { id: "ipd", name: "IPD Admissions & Ward Management", href: "/ipd" },
+  { id: "ot", name: "Operation Theatre (OT) & Surgeries", href: "/operation-theatre" },
+  { id: "billing", name: "Billing, Invoicing & Cash Collections", href: "/billing" },
+  { id: "pharmacy", name: "Pharmacy Sales & Inventory", href: "/pharmacy" },
+  { id: "laboratory", name: "Laboratory Tests & Pathology Results", href: "/laboratory/reports" },
+  { id: "radiology", name: "Radiology & Imaging PACS", href: "/radiology/reports" },
+  { id: "blood_bank", name: "Blood Bank & Component Inventory", href: "/blood-bank/requests" },
+  { id: "insurance", name: "Insurance & TPA Claims", href: "/insurance" },
+  { id: "reports", name: "Financial & Operational MIS Reports", href: "/reports" },
+  { id: "staff", name: "Staff HR, Attendance & Leaves", href: "/staff" },
+  { id: "settings", name: "System Settings & Masters", href: "/settings" },
 ];
 
 type ActionType = "view" | "create" | "edit" | "delete" | "approve" | "export";
+type Matrix = Record<string, Record<ActionType, boolean>>;
+
+/** Defaults follow the sidebar access rules of each role. */
+function defaultsFor(role: UserRole): Matrix {
+  return Object.fromEntries(
+    MODULE_LIST.map((m) => {
+      const view = canAccess(role, m.href);
+      const admin = role === "Super Admin" || role === "Hospital Admin";
+      return [m.id, { view, create: view, edit: view, delete: view && admin, approve: view && admin, export: view }];
+    })
+  );
+}
+
+const MATRIX_SEED = Object.fromEntries(ROLES_LIST.map((r) => [r.id, defaultsFor(r.role)])) as Record<string, Matrix>;
 
 export default function RolesAndPermissionsPage() {
   const [selectedRole, setSelectedRole] = useState<string>("doctor");
-  const [permissions, setPermissions] = useState<Record<string, Record<ActionType, boolean>>>({
-    patients: { view: true, create: true, edit: true, delete: false, approve: true, export: true },
-    appointments: { view: true, create: true, edit: true, delete: false, approve: true, export: false },
-    clinical: { view: true, create: true, edit: true, delete: false, approve: true, export: true },
-    prescriptions: { view: true, create: true, edit: true, delete: true, approve: true, export: true },
-    ipd: { view: true, create: true, edit: true, delete: false, approve: true, export: false },
-    ot: { view: true, create: true, edit: true, delete: false, approve: true, export: false },
-    billing: { view: true, create: false, edit: false, delete: false, approve: false, export: false },
-    pharmacy: { view: true, create: false, edit: false, delete: false, approve: false, export: false },
-    laboratory: { view: true, create: true, edit: true, delete: false, approve: true, export: true },
-    radiology: { view: true, create: true, edit: true, delete: false, approve: true, export: true },
-    blood_bank: { view: true, create: true, edit: false, delete: false, approve: false, export: false },
-    insurance: { view: true, create: false, edit: false, delete: false, approve: false, export: false },
-    reports: { view: true, create: false, edit: false, delete: false, approve: false, export: true },
-    staff: { view: true, create: false, edit: false, delete: false, approve: false, export: false },
-    settings: { view: false, create: false, edit: false, delete: false, approve: false, export: false },
-  });
+  const { value: matrix, change, save, dirty, saved, setSaved, discard } = useDraft("rolePermissions", MATRIX_SEED);
+  const [users] = useStore<{ role: string }[]>("userAccounts", NO_USERS);
+  const audit = useAudit();
+  const activeRoleObj = ROLES_LIST.find((r) => r.id === selectedRole) ?? ROLES_LIST[0];
+  const locked = activeRoleObj.role === "Super Admin";
+  const permissions = matrix[selectedRole] ?? defaultsFor(activeRoleObj.role);
+  const userCount = (role: UserRole) => (users.length ? users.filter((u) => u.role === role).length : 1);
+
+  const setPermissions = (next: Matrix) => {
+    if (locked) return void toast.error("Super Admin always has full access");
+    change({ ...matrix, [selectedRole]: next });
+  };
 
   const togglePermission = (moduleId: string, action: ActionType) => {
-    setPermissions(prev => ({
-      ...prev,
-      [moduleId]: {
-        ...prev[moduleId],
-        [action]: !prev[moduleId]?.[action],
-      }
-    }));
+    setPermissions({ ...permissions, [moduleId]: { ...permissions[moduleId], [action]: !permissions[moduleId]?.[action] } });
   };
 
   const handleSelectAllForModule = (moduleId: string, enable: boolean) => {
-    setPermissions(prev => ({
-      ...prev,
-      [moduleId]: {
-        view: enable,
-        create: enable,
-        edit: enable,
-        delete: enable,
-        approve: enable,
-        export: enable,
-      }
-    }));
+    setPermissions({
+      ...permissions,
+      [moduleId]: { view: enable, create: enable, edit: enable, delete: enable, approve: enable, export: enable },
+    });
   };
 
   const handleSave = () => {
-    const roleObj = ROLES_LIST.find(r => r.id === selectedRole);
-    toast.success(`Permissions for role "${roleObj?.name}" saved successfully`);
+    if (!dirty) return void toast.info("No changes to save");
+    save();
+    audit("ROLE_PERMISSIONS_MODIFIED", `Role: ${activeRoleObj.name}`, "Permission matrix saved", "CRITICAL");
+    toast.success("Permission matrix saved");
   };
 
   const handleReset = () => {
-    toast.info("Permissions reset to institutional defaults");
+    discard();
+    setSaved({ ...saved, [selectedRole]: defaultsFor(activeRoleObj.role) });
+    audit("ROLE_PERMISSIONS_RESET", `Role: ${activeRoleObj.name}`, "Permissions reset to defaults", "WARNING");
+    toast.success(`${activeRoleObj.name} permissions reset to defaults`);
   };
-
-  const activeRoleObj = ROLES_LIST.find(r => r.id === selectedRole);
 
   return (
     <DashboardShell>
@@ -107,7 +111,7 @@ export default function RolesAndPermissionsPage() {
         description="Fine-grained Role-Based Access Control (RBAC) across hospital operational modules, clinical charts, and action permissions"
         breadcrumbs={[
           { label: "Dashboard", href: "/dashboard" },
-          { label: "Settings", href: "/settings/hospital" },
+          { label: "Settings", href: "/settings" },
           { label: "Roles & Permissions" },
         ]}
         actions={
@@ -149,7 +153,7 @@ export default function RolesAndPermissionsPage() {
                 <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
                   selectedRole === role.id ? "bg-white/20 text-white" : "bg-[var(--background)] text-[var(--muted-foreground)]"
                 }`}>
-                  {role.userCount} users
+                  {userCount(role.role)} users
                 </span>
               </div>
               <p className={`text-[11px] mt-1 line-clamp-2 leading-relaxed ${
@@ -173,7 +177,7 @@ export default function RolesAndPermissionsPage() {
               </p>
             </div>
             <div className="flex items-center gap-1.5 text-xs text-emerald-600 font-semibold">
-              <ShieldCheck className="w-4 h-4" /> Policy Enforced
+              <ShieldCheck className="w-4 h-4" /> {dirty ? "Unsaved changes" : "Saved"}
             </div>
           </div>
 

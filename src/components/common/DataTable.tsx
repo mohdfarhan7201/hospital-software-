@@ -57,10 +57,12 @@ export function DataTable<T extends Record<string, any>>({
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
 
-  const effectiveSearchFields = searchKey ? [searchKey] : searchFields;
+  // Keyed by text so an inline array prop does not re-run the filter on every render.
+  const searchFieldKey = (searchKey ? [searchKey] : searchFields).join("|");
 
   // Handle Search & Filter
   const filteredData = useMemo(() => {
+    const effectiveSearchFields = searchFieldKey ? searchFieldKey.split("|") : [];
     return data.filter((item) => {
       // 1. Search Query
       if (searchQuery.trim()) {
@@ -93,7 +95,7 @@ export function DataTable<T extends Record<string, any>>({
 
       return true;
     });
-  }, [data, searchQuery, effectiveSearchFields, activeFilters]);
+  }, [data, searchQuery, searchFieldKey, activeFilters]);
 
   // Handle Sorting
   const sortedData = useMemo(() => {
@@ -111,10 +113,12 @@ export function DataTable<T extends Record<string, any>>({
 
   // Pagination
   const totalPages = Math.ceil(sortedData.length / pageSize) || 1;
+  // Rows can be removed while a later page is open, so never point past the last page.
+  const page = Math.min(currentPage, totalPages);
   const paginatedData = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
+    const start = (page - 1) * pageSize;
     return sortedData.slice(start, start + pageSize);
-  }, [sortedData, currentPage, pageSize]);
+  }, [sortedData, page, pageSize]);
 
   const handleSort = (key: string) => {
     if (sortKey === key) {
@@ -265,11 +269,11 @@ export function DataTable<T extends Record<string, any>>({
         <div>
           Showing{" "}
           <span className="font-semibold text-[var(--foreground)]">
-            {sortedData.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}
+            {sortedData.length === 0 ? 0 : (page - 1) * pageSize + 1}
           </span>{" "}
           to{" "}
           <span className="font-semibold text-[var(--foreground)]">
-            {Math.min(currentPage * pageSize, sortedData.length)}
+            {Math.min(page * pageSize, sortedData.length)}
           </span>{" "}
           of{" "}
           <span className="font-semibold text-[var(--foreground)]">
@@ -280,18 +284,18 @@ export function DataTable<T extends Record<string, any>>({
 
         <div className="flex items-center gap-1.5">
           <button
-            onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
-            disabled={currentPage === 1}
+            onClick={() => setCurrentPage(Math.max(page - 1, 1))}
+            disabled={page === 1}
             className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] enabled:hover:bg-[var(--muted)] text-[var(--foreground)] disabled:opacity-40 transition-colors"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
           <span className="px-2 font-medium">
-            Page {currentPage} of {totalPages}
+            Page {page} of {totalPages}
           </span>
           <button
-            onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
-            disabled={currentPage >= totalPages}
+            onClick={() => setCurrentPage(Math.min(page + 1, totalPages))}
+            disabled={page >= totalPages}
             className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] enabled:hover:bg-[var(--muted)] text-[var(--foreground)] disabled:opacity-40 transition-colors"
           >
             <ChevronRight className="w-4 h-4" />

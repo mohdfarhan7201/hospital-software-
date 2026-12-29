@@ -1,55 +1,84 @@
 "use client";
 
 import React, { useState } from "react";
-import Link from "next/link";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DataTable, Column } from "@/components/common/DataTable";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { mockMedicines } from "@/data/mockData";
+import { newId, todayISO } from "@/lib/store";
 import { Medicine } from "@/types";
-import { formatCurrency } from "@/lib/utils";
-import { Pill, Plus } from "lucide-react";
+import { formatCurrency, formatDate } from "@/lib/utils";
+import { Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { btnPrimary, btnSecondary, Field, inputCls, Modal, ModalActions } from "../../billing/_lib/ui";
+import { stockStatusOf, stockVariant, useStock } from "../_lib/data";
+
+const CATEGORIES: Medicine["category"][] = ["Antibiotics", "Analgesics", "Cardiovascular", "Antidiabetic", "Respiratory", "Supplements"];
+const FORMS: Medicine["dosageForm"][] = ["Tablet", "Capsule", "Syrup", "Injection", "Ointment"];
+const TEXT_FIELDS = [
+  ["name", "Brand Name"],
+  ["genericName", "Generic Salt"],
+  ["batchNumber", "Batch Number"],
+  ["manufacturer", "Manufacturer"],
+] as const;
+const NUMBER_FIELDS = [
+  ["purchasePrice", "Purchase Price (₹)"],
+  ["sellingPrice", "Selling Price (₹)"],
+  ["stockQty", "Stock Quantity"],
+  ["reorderLevel", "Reorder Level"],
+] as const;
+
+type Form = Record<string, string>;
 
 export default function MedicineMasterPage() {
-  const [medicines, setMedicines] = useState<Medicine[]>(mockMedicines);
-  const [showAddModal, setShowAddModal] = useState(false);
+  const { medicines, setMedicines } = useStock();
+  const [form, setForm] = useState<Form | null>(null);
 
-  // New Drug Form State
-  const [name, setName] = useState("");
-  const [genericName, setGenericName] = useState("");
-  const [category, setCategory] = useState<any>("Antibiotics");
-  const [dosageForm, setDosageForm] = useState<any>("Tablet");
-  const [batchNumber, setBatchNumber] = useState("BN-2026-999");
-  const [manufacturer, setManufacturer] = useState("Sun Pharmaceuticals");
-  const [expiryDate, setExpiryDate] = useState("2027-10-31");
-  const [purchasePrice, setPurchasePrice] = useState("120");
-  const [sellingPrice, setSellingPrice] = useState("175");
-  const [stockQty, setStockQty] = useState("300");
+  const set = (key: string, value: string) => setForm((f) => ({ ...f, [key]: value }));
 
-  const handleCreateMedicine = (e: React.FormEvent) => {
+  const openAdd = () => setForm({ id: "", category: CATEGORIES[0], dosageForm: FORMS[0], reorderLevel: "50" });
+  const openEdit = (m: Medicine) =>
+    setForm(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, String(v)])) as Form);
+
+  const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const newMed: Medicine = {
-      id: `med-${Date.now()}`,
+    if (!form) return;
+    for (const [key, label] of TEXT_FIELDS) if (!form[key]?.trim()) return void toast.error(`Enter the ${label.toLowerCase()}.`);
+    const purchasePrice = Number(form.purchasePrice);
+    const sellingPrice = Number(form.sellingPrice);
+    const stockQty = Number(form.stockQty);
+    const reorderLevel = Number(form.reorderLevel);
+    if (!(purchasePrice > 0) || !(sellingPrice > 0)) return void toast.error("Prices must be greater than zero.");
+    if (sellingPrice < purchasePrice) return void toast.error("Selling price cannot be below purchase price.");
+    if (!Number.isInteger(stockQty) || stockQty < 0 || form.stockQty === "") return void toast.error("Stock quantity must be a whole number, 0 or more.");
+    if (!Number.isInteger(reorderLevel) || reorderLevel < 0) return void toast.error("Reorder level must be a whole number, 0 or more.");
+    if (!form.expiryDate) return void toast.error("Enter the expiry date.");
+    if (!form.id && form.expiryDate <= todayISO()) return void toast.error("A new medicine must have a future expiry date.");
+    const name = form.name.trim();
+    const batchNumber = form.batchNumber.trim();
+    if (medicines.some((m) => m.id !== form.id && m.name.toLowerCase() === name.toLowerCase() && m.batchNumber === batchNumber)) {
+      return void toast.error("This medicine and batch already exists.");
+    }
+    const med: Medicine = {
+      id: form.id || newId("med"),
+      sku: form.sku || `MED-${name.slice(0, 3).toUpperCase()}-${101 + medicines.length}`,
       name,
-      sku: `MED-${name.slice(0, 3).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`,
-      genericName,
-      category,
-      dosageForm,
+      genericName: form.genericName.trim(),
+      category: form.category as Medicine["category"],
+      dosageForm: form.dosageForm as Medicine["dosageForm"],
       batchNumber,
-      manufacturer,
-      expiryDate,
-      purchasePrice: parseFloat(purchasePrice) || 100,
-      sellingPrice: parseFloat(sellingPrice) || 150,
-      stockQty: parseInt(stockQty) || 100,
-      reorderLevel: 50,
+      manufacturer: form.manufacturer.trim(),
+      expiryDate: form.expiryDate,
+      purchasePrice,
+      sellingPrice,
+      stockQty,
+      reorderLevel,
       stockStatus: "In Stock",
     };
-
-    setMedicines([newMed, ...medicines]);
-    setShowAddModal(false);
-    toast.success(`Medicine ${name} registered in pharmacy inventory.`);
+    med.stockStatus = stockStatusOf(med);
+    setMedicines((prev) => (form.id ? prev.map((m) => (m.id === med.id ? med : m)) : [med, ...prev]));
+    setForm(null);
+    toast.success(form.id ? `${name} updated.` : `${name} registered in pharmacy inventory.`);
   };
 
   const columns: Column<Medicine>[] = [
@@ -68,41 +97,24 @@ export default function MedicineMasterPage() {
       header: "SKU / Batch",
       cell: (m) => (
         <div>
-          <span className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400">
-            {m.sku}
-          </span>
+          <span className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400">{m.sku}</span>
           <p className="text-[10px] text-slate-400 font-mono">B/N: {m.batchNumber}</p>
         </div>
       ),
     },
+    { header: "Category", accessorKey: "category" },
+    { header: "Form", accessorKey: "dosageForm" },
+    { header: "MRP (₹)", accessorKey: "sellingPrice", sortable: true, cell: (m) => <span className="font-mono font-bold">{formatCurrency(m.sellingPrice)}</span> },
+    { header: "Stock Qty", accessorKey: "stockQty", sortable: true, cell: (m) => <span className="font-mono font-bold text-sm">{m.stockQty}</span> },
+    { header: "Expiry Date", accessorKey: "expiryDate", sortable: true, cell: (m) => formatDate(m.expiryDate) },
+    { header: "Status", accessorKey: "stockStatus", cell: (m) => <StatusBadge status={m.stockStatus} variant={stockVariant(m.stockStatus)} /> },
     {
-      header: "Category",
-      accessorKey: "category",
-    },
-    {
-      header: "Form",
-      accessorKey: "dosageForm",
-    },
-    {
-      header: "MRP (₹)",
-      accessorKey: "sellingPrice",
-      sortable: true,
-      cell: (m) => <span className="font-mono font-bold">{formatCurrency(m.sellingPrice)}</span>,
-    },
-    {
-      header: "Stock Qty",
-      accessorKey: "stockQty",
-      sortable: true,
-      cell: (m) => <span className="font-mono font-bold text-sm">{m.stockQty}</span>,
-    },
-    {
-      header: "Expiry Date",
-      accessorKey: "expiryDate",
-    },
-    {
-      header: "Status",
-      accessorKey: "stockStatus",
-      cell: (m) => <StatusBadge status={m.stockStatus} />,
+      header: "Action",
+      cell: (m) => (
+        <button onClick={() => openEdit(m)} className={btnSecondary}>
+          <Pencil className="w-3.5 h-3.5" /> Edit
+        </button>
+      ),
     },
   ];
 
@@ -115,12 +127,9 @@ export default function MedicineMasterPage() {
           { label: "Medicines Master" },
         ]}
         title="Pharmaceutical Master Formulary & Drug Directory"
-        description="Master index of registered drug formulations, batch numbers, manufacturer MRPs, and stock thresholds."
+        description="Drug formulations, batches, prices, stock and reorder thresholds."
       >
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white shadow-xs"
-        >
+        <button onClick={openAdd} className={btnPrimary}>
           <Plus className="w-4 h-4" /> Add Formulation
         </button>
       </PageHeader>
@@ -128,146 +137,50 @@ export default function MedicineMasterPage() {
       <DataTable
         data={medicines}
         columns={columns}
-        searchPlaceholder="Search medicines by brand name, generic formulation, SKU, manufacturer..."
+        searchPlaceholder="Search by brand, generic, SKU, batch, manufacturer..."
         searchFields={["name", "genericName", "sku", "batchNumber", "manufacturer"]}
         filters={[
-          {
-            key: "category",
-            label: "Category",
-            options: [
-              { label: "Antibiotics", value: "Antibiotics" },
-              { label: "Cardiovascular", value: "Cardiovascular" },
-              { label: "Antidiabetic", value: "Antidiabetic" },
-              { label: "Analgesics", value: "Analgesics" },
-            ],
-          },
-          {
-            key: "stockStatus",
-            label: "Stock Status",
-            options: [
-              { label: "In Stock", value: "In Stock" },
-              { label: "Low Stock", value: "Low Stock" },
-              { label: "Out of Stock", value: "Out of Stock" },
-            ],
-          },
+          { key: "category", label: "Categories", options: CATEGORIES.map((c) => ({ label: c, value: c })) },
+          { key: "stockStatus", label: "Stock Status", options: ["In Stock", "Low Stock", "Out of Stock", "Expired"].map((s) => ({ label: s, value: s })) },
         ]}
         exportFileName="nuvertos_pharmacy_master"
       />
 
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-          <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-2xl text-xs space-y-4">
-            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              Register New Drug Formulation
-            </h3>
-
-            <form onSubmit={handleCreateMedicine} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Brand Name</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Dolo 650"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800 font-semibold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">Generic Salt</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Paracetamol 650mg"
-                    value={genericName}
-                    onChange={(e) => setGenericName(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Category</label>
-                  <select
-                    aria-label="Category"
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800"
-                  >
-                    <option>Antibiotics</option>
-                    <option>Analgesics</option>
-                    <option>Cardiovascular</option>
-                    <option>Antidiabetic</option>
-                    <option>Respiratory</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">Dosage Form</label>
-                  <select
-                    aria-label="Dosage Form"
-                    value={dosageForm}
-                    onChange={(e) => setDosageForm(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800"
-                  >
-                    <option>Tablet</option>
-                    <option>Syrup</option>
-                    <option>Injection</option>
-                    <option>Capsule</option>
-                    <option>Ointment</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Selling Price (₹)</label>
-                  <input
-                    type="number"
-                    value={sellingPrice}
-                    onChange={(e) => setSellingPrice(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800 font-mono font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">Stock Quantity</label>
-                  <input
-                    type="number"
-                    value={stockQty}
-                    onChange={(e) => setStockQty(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800 font-mono font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">Expiry Date</label>
-                  <input
-                    type="date"
-                    value={expiryDate}
-                    onChange={(e) => setExpiryDate(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-lg border font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-lg bg-blue-600 text-white font-semibold"
-                >
-                  Save Formulation
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {form && (
+        <Modal title={form.id ? "Edit Drug Formulation" : "Register New Drug Formulation"} onClose={() => setForm(null)}>
+          <form onSubmit={submit} noValidate className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {TEXT_FIELDS.map(([key, label]) => (
+                <Field key={key} label={label}>
+                  <input value={form[key] ?? ""} onChange={(e) => set(key, e.target.value)} className={inputCls} />
+                </Field>
+              ))}
+              <Field label="Category">
+                <select value={form.category} onChange={(e) => set("category", e.target.value)} className={inputCls}>
+                  {CATEGORIES.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Dosage Form">
+                <select value={form.dosageForm} onChange={(e) => set("dosageForm", e.target.value)} className={inputCls}>
+                  {FORMS.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </Field>
+              {NUMBER_FIELDS.map(([key, label]) => (
+                <Field key={key} label={label}>
+                  <input type="number" min={0} value={form[key] ?? ""} onChange={(e) => set(key, e.target.value)} className={inputCls} />
+                </Field>
+              ))}
+              <Field label="Expiry Date">
+                <input type="date" value={form.expiryDate ?? ""} onChange={(e) => set("expiryDate", e.target.value)} className={inputCls} />
+              </Field>
+            </div>
+            <ModalActions onCancel={() => setForm(null)} submitLabel="Save Formulation" />
+          </form>
+        </Modal>
       )}
     </DashboardShell>
   );

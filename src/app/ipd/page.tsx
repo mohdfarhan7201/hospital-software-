@@ -1,79 +1,113 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DataTable, Column } from "@/components/common/DataTable";
-import { StatusBadge } from "@/components/common/StatusBadge";
-import { mockBeds } from "@/data/mockData";
-import { Bed } from "@/types";
+import { useBeds } from "@/lib/collections";
 import { formatCurrency } from "@/lib/utils";
-import { Plus, BedDouble, Eye, ArrowRight } from "lucide-react";
+import { Plus, BedDouble, Eye } from "lucide-react";
+import { useAccess, btnPrimary, btnSecondary, inputCls } from "@/app/ipd/_shared";
+
+interface Row {
+  id: string;
+  bedNumber: string;
+  patientName: string;
+  uhid: string;
+  wardName: string;
+  category: string;
+  ratePerDay: number;
+  consultant: string;
+  admissionDate: string;
+  diagnosis: string;
+}
 
 export default function IPDPatientListPage() {
-  const admittedBeds = mockBeds.filter((b) => b.status === "Occupied" && b.patient);
+  const [beds] = useBeds();
+  const [category, setCategory] = useState("ALL");
+  const { can } = useAccess();
 
-  const columns: Column<Bed>[] = [
+  const all: Row[] = beds.flatMap((b) =>
+    b.patient
+      ? [
+          {
+            id: b.id,
+            bedNumber: b.bedNumber,
+            patientName: b.patient.name,
+            uhid: b.patient.uhid,
+            wardName: b.wardName,
+            category: b.type,
+            ratePerDay: b.ratePerDay,
+            consultant: b.patient.doctorName,
+            admissionDate: b.patient.admissionDate,
+            diagnosis: b.patient.diagnosis,
+          },
+        ]
+      : []
+  );
+  const rows = all.filter((r) => category === "ALL" || r.category === category);
+
+  const columns: Column<Row>[] = [
     {
       header: "Bed No.",
       accessorKey: "bedNumber",
-      cell: (b) => (
+      sortable: true,
+      cell: (r) => (
         <span className="font-mono font-bold text-xs bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 px-2 py-0.5 rounded border border-blue-200 dark:border-blue-800">
-          {b.bedNumber}
+          {r.bedNumber}
         </span>
       ),
     },
     {
       header: "Inpatient",
-      cell: (b) => (
+      accessorKey: "patientName",
+      sortable: true,
+      cell: (r) => (
         <div>
-          <p className="font-bold text-slate-900 dark:text-slate-100">{b.patient?.name}</p>
-          <p className="text-[11px] font-mono text-slate-400">{b.patient?.uhid}</p>
+          <p className="font-bold">{r.patientName}</p>
+          <p className="text-[11px] font-mono text-slate-400">{r.uhid}</p>
         </div>
       ),
     },
     {
       header: "Ward & Category",
-      cell: (b) => (
+      cell: (r) => (
         <div>
-          <p className="font-semibold text-slate-800 dark:text-slate-200">{b.wardName}</p>
-          <p className="text-[11px] text-slate-400">{b.type} ({formatCurrency(b.ratePerDay)}/day)</p>
+          <p className="font-semibold">{r.wardName}</p>
+          <p className="text-[11px] text-slate-400">
+            {r.category} ({formatCurrency(r.ratePerDay)}/day)
+          </p>
         </div>
       ),
     },
-    {
-      header: "Admitting Consultant",
-      cell: (b) => b.patient?.doctorName,
-    },
-    {
-      header: "Admission Date",
-      cell: (b) => b.patient?.admissionDate,
-    },
+    { header: "Admitting Consultant", accessorKey: "consultant" },
+    { header: "Admission Date", accessorKey: "admissionDate", sortable: true },
     {
       header: "Clinical Diagnosis",
-      cell: (b) => (
-        <span className="text-xs text-slate-600 dark:text-slate-300 truncate max-w-xs block">
-          {b.patient?.diagnosis}
+      cell: (r) => (
+        <span title={r.diagnosis} className="text-xs truncate max-w-xs block">
+          {r.diagnosis}
         </span>
       ),
     },
     {
       header: "Actions",
-      cell: (b) => (
-        <div className="flex items-center gap-2">
-          <Link
-            href={`/patients/${b.patient?.uhid}`}
-            className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1"
-          >
+      cell: (r) => (
+        <div className="flex items-center gap-3 text-xs font-semibold">
+          <Link href={`/patients/${r.uhid}`} className="text-blue-600 hover:underline flex items-center gap-1">
             <Eye className="w-3.5 h-3.5" /> 360
           </Link>
-          <Link
-            href="/ipd/transfers"
-            className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-          >
-            Transfer
-          </Link>
+          {can("/ipd/transfers") && (
+            <Link href={`/ipd/transfers?bed=${r.id}`} className="text-slate-500 hover:underline">
+              Transfer
+            </Link>
+          )}
+          {can("/discharge") && (
+            <Link href={`/discharge?patient=${r.uhid}`} className="text-emerald-600 hover:underline">
+              Discharge
+            </Link>
+          )}
         </div>
       ),
     },
@@ -82,32 +116,37 @@ export default function IPDPatientListPage() {
   return (
     <DashboardShell>
       <PageHeader
-        breadcrumbs={[
-          { label: "NuvertOS", href: "/dashboard" },
-          { label: "IPD & Wards", href: "/ipd" },
-          { label: "Inpatient (IPD) Directory" },
-        ]}
+        breadcrumbs={[{ label: "NuvertOS", href: "/dashboard" }, { label: "Inpatient (IPD) Directory" }]}
         title="Inpatient (IPD) Census & Active Admissions"
-        description="Live inpatient census across Intensive Care, Coronary Care, High Dependency, and General Wards."
+        description={`${all.length} active inpatient(s) across critical care and general wards.`}
       >
-        <Link
-          href="/ipd/admission/new"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white shadow-xs"
-        >
-          <Plus className="w-4 h-4" /> New Inpatient Admission
-        </Link>
-        <Link
-          href="/wards/roster"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200"
-        >
-          <BedDouble className="w-3.5 h-3.5 text-blue-600" /> Bed Matrix Roster
-        </Link>
+        {can("/ipd/admission/new") && (
+          <Link href="/ipd/admission/new" className={btnPrimary}>
+            <Plus className="w-4 h-4" /> New Inpatient Admission
+          </Link>
+        )}
+        {can("/wards/roster") && (
+          <Link href="/wards/roster" className={btnSecondary}>
+            <BedDouble className="w-3.5 h-3.5 text-blue-600" /> Bed Matrix Roster
+          </Link>
+        )}
       </PageHeader>
 
+      <div className="mb-3 text-xs">
+        <select aria-label="Filter by bed category" value={category} onChange={(e) => setCategory(e.target.value)} className={`${inputCls} !w-auto`}>
+          <option value="ALL">All Bed Categories</option>
+          {Array.from(new Set(all.map((r) => r.category))).map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+      </div>
+
       <DataTable
-        data={admittedBeds}
+        data={rows}
         columns={columns}
-        searchPlaceholder="Search active inpatients by UHID, patient name, bed, diagnosis..."
+        searchPlaceholder="Search inpatients by UHID, name, bed, diagnosis..."
+        searchFields={["patientName", "uhid", "bedNumber", "wardName", "diagnosis", "consultant"]}
+        exportFileName="ipd_census"
       />
     </DashboardShell>
   );

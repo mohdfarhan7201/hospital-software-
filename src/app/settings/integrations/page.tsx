@@ -4,15 +4,19 @@ import React, { useState } from "react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { toast } from "sonner";
-import { Plug, ShieldCheck, CheckCircle2, RefreshCw, Key, ExternalLink } from "lucide-react";
+import { useStore } from "@/lib/store";
+import { FormModal, btnSecondary, useAudit } from "../_ui";
+import { CheckCircle2, RefreshCw } from "lucide-react";
 
 interface IntegrationConnector {
   id: string;
   name: string;
   category: "Government / ABDM" | "Insurance TPA" | "Diagnostic Lab Equipment" | "Payment Gateway" | "Messaging";
   description: string;
-  status: "Connected" | "Configured" | "Pending Credentials";
+  status: "Connected" | "Disconnected";
   protocol: string;
+  endpoint?: string;
+  lastTested?: string;
 }
 
 const CONNECTORS: IntegrationConnector[] = [
@@ -25,10 +29,23 @@ const CONNECTORS: IntegrationConnector[] = [
 ];
 
 export default function IntegrationsPage() {
-  const [connectors, setConnectors] = useState<IntegrationConnector[]>(CONNECTORS);
+  const [connectors, setConnectors] = useStore("integrations", CONNECTORS);
+  const [configuring, setConfiguring] = useState<IntegrationConnector | null>(null);
+  const audit = useAudit();
+  const update = (id: string, changes: Partial<IntegrationConnector>) =>
+    setConnectors((prev) => prev.map((c) => (c.id === id ? { ...c, ...changes } : c)));
 
-  const handleTestConnection = (name: string) => {
-    toast.success(`Ping test to ${name} gateway succeeded (Latency: 28ms)`);
+  const handleTest = (c: IntegrationConnector) => {
+    if (c.status !== "Connected") return void toast.error("Connect this integration before testing it");
+    update(c.id, { lastTested: new Date().toLocaleString("en-IN") });
+    toast.success(`Simulated ping to ${c.name} succeeded`);
+  };
+
+  const handleToggle = (c: IntegrationConnector) => {
+    const status = c.status === "Connected" ? "Disconnected" : "Connected";
+    update(c.id, { status });
+    audit("INTEGRATION_STATUS_CHANGED", c.name, `Set to ${status}`, "WARNING");
+    toast.success(`${c.name} ${status.toLowerCase()}`);
   };
 
   return (
@@ -38,7 +55,7 @@ export default function IntegrationsPage() {
         description="Ayushman Bharat Digital Mission (ABDM / ABDM M1-M3), NHCX claim exchange, ASTM/HL7 analyzer interfaces, PACS DICOM, and UPI payment gateways"
         breadcrumbs={[
           { label: "Dashboard", href: "/dashboard" },
-          { label: "Settings", href: "/settings/hospital" },
+          { label: "Settings", href: "/settings" },
           { label: "Integrations & APIs" },
         ]}
       />
@@ -54,26 +71,50 @@ export default function IntegrationsPage() {
                   </span>
                   <h4 className="text-sm font-bold text-[var(--foreground)] mt-2">{c.name}</h4>
                 </div>
-                <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400 flex items-center gap-1">
+                <span className={`px-2 py-0.5 rounded-full text-xs font-semibold flex items-center gap-1 shrink-0 ${c.status === "Connected" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400" : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"}`}>
                   <CheckCircle2 className="w-3 h-3" /> {c.status}
                 </span>
               </div>
               <p className="text-xs text-[var(--muted-foreground)] leading-relaxed mb-3">{c.description}</p>
             </div>
 
-            <div className="pt-3 border-t border-[var(--border)] flex items-center justify-between text-xs">
-              <span className="font-mono text-[11px] text-[var(--muted-foreground)]">{c.protocol}</span>
-              <button
-                type="button"
-                onClick={() => handleTestConnection(c.name)}
-                className="px-2.5 py-1 rounded bg-[var(--background)] border border-[var(--border)] hover:bg-[var(--card)] text-[var(--primary)] font-semibold flex items-center gap-1"
-              >
-                <RefreshCw className="w-3 h-3" /> Test Connectivity
-              </button>
+            <div className="pt-3 border-t border-[var(--border)] text-xs space-y-2">
+              <p className="font-mono text-[11px] text-[var(--muted-foreground)] break-all">
+                {c.protocol}
+                {c.endpoint && ` • ${c.endpoint}`}
+                {c.lastTested && ` • Tested ${c.lastTested}`}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => handleTest(c)} className={btnSecondary}>
+                  <RefreshCw className="w-3 h-3" /> Test Connectivity
+                </button>
+                <button type="button" onClick={() => setConfiguring(c)} className={btnSecondary}>
+                  Configure
+                </button>
+                <button type="button" onClick={() => handleToggle(c)} className={btnSecondary}>
+                  {c.status === "Connected" ? "Disconnect" : "Connect"}
+                </button>
+              </div>
             </div>
           </div>
         ))}
       </div>
+
+      {configuring && (
+        <FormModal
+          title={`Configure ${configuring.name}`}
+          subtitle="Demo only: no data is sent to this address"
+          fields={[{ name: "endpoint", label: "Endpoint URL", required: true, placeholder: "https://sandbox.example.com/api", full: true }]}
+          initial={{ endpoint: configuring.endpoint ?? "" }}
+          onSubmit={(v) => {
+            if (!/^https?:\/\/\S+$/.test(v.endpoint)) return "Enter a URL starting with http:// or https://";
+            update(configuring.id, { endpoint: v.endpoint });
+            audit("INTEGRATION_CONFIGURED", configuring.name, "Endpoint updated");
+            toast.success("Configuration saved");
+          }}
+          onClose={() => setConfiguring(null)}
+        />
+      )}
     </DashboardShell>
   );
 }

@@ -12,7 +12,7 @@ export default function ForgotPasswordPage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitted(true);
-    toast.success("Password recovery link dispatched to your registered email.");
+    toast.success("Recovery link ready (demo: no email is sent).");
   };
 
   return (
@@ -35,11 +35,14 @@ export default function ForgotPasswordPage() {
             <div className="text-center py-4 space-y-3">
               <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto" />
               <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Recovery Link Dispatched
+                Recovery Link Ready
               </h3>
               <p className="text-xs text-slate-500">
-                Instructions have been sent to <strong>{email}</strong>.
+                This is a demo, so no email is sent to <strong>{email}</strong>. Continue with the link below.
               </p>
+              <Link href="/reset-password" className="block w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700">
+                Set a New Password
+              </Link>
               <Link
                 href="/login"
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:text-blue-500 mt-2"

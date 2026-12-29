@@ -4,66 +4,82 @@ import React, { useState } from "react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { mockAppointments, mockDoctors } from "@/data/mockData";
+import { useAppointments, useDoctors } from "@/lib/collections";
+import { useStore } from "@/lib/store";
+import { RoleLink, isInQueue, isWaiting, useCan } from "@/components/dashboard/shared";
 import { Appointment } from "@/types";
 import {
   Clock,
   Play,
   CheckCircle,
   SkipForward,
-  UserCheck,
-  AlertTriangle,
   Volume2,
-  Filter,
 } from "lucide-react";
 import { toast } from "sonner";
 
+const NONE_SKIPPED: string[] = [];
+
 export default function QueueManagementPage() {
-  const [queue, setQueue] = useState<Appointment[]>(mockAppointments);
+  const [appointments, setAppointments] = useAppointments();
+  const [doctors] = useDoctors();
+  const [skipped, setSkipped] = useStore("queueSkipped", NONE_SKIPPED);
   const [departmentFilter, setDepartmentFilter] = useState("ALL");
+  const can = useCan();
 
-  const filteredQueue = queue.filter(
-    (item) => departmentFilter === "ALL" || item.department === departmentFilter
-  );
-
-  const handleCallNext = (id: string, name: string, token: string) => {
-    setQueue((prev) =>
-      prev.map((q) => (q.id === id ? { ...q, status: "In Consultation" } : q))
+  // Skipped tokens drop to the end of the list.
+  const filteredQueue = appointments
+    .filter(isInQueue)
+    .filter((item) => departmentFilter === "ALL" || item.department === departmentFilter)
+    .sort(
+      (a, b) =>
+        Number(skipped.includes(a.id)) - Number(skipped.includes(b.id)) ||
+        a.tokenNumber.localeCompare(b.tokenNumber, undefined, { numeric: true })
     );
-    toast.success(`Calling Token ${token}: ${name} to consultation room!`, {
+
+  const setStatus = (id: string, status: Appointment["status"]) =>
+    setAppointments((prev) => prev.map((q) => (q.id === id ? { ...q, status } : q)));
+
+  const handleCallNext = (item: Appointment) => {
+    const busy = appointments.find((q) => q.doctorId === item.doctorId && q.status === "In Consultation");
+    if (busy) {
+      toast.error(`${item.doctorName} is still with token ${busy.tokenNumber}. Finish it first.`);
+      return;
+    }
+    setStatus(item.id, "In Consultation");
+    setSkipped((prev) => prev.filter((id) => id !== item.id));
+    toast.success(`Calling Token ${item.tokenNumber}: ${item.patientName} to consultation room!`, {
       icon: <Volume2 className="w-4 h-4 text-blue-500" />,
     });
   };
 
+  const handleCheckIn = (item: Appointment) => {
+    setStatus(item.id, "Checked In");
+    toast.success(`${item.patientName} checked in`);
+  };
+
   const handleComplete = (id: string, name: string) => {
-    setQueue((prev) =>
-      prev.map((q) => (q.id === id ? { ...q, status: "Completed" } : q))
-    );
+    setStatus(id, "Completed");
     toast.success(`Consultation completed for ${name}`);
   };
 
   const handleSkip = (id: string, token: string) => {
-    setQueue((prev) =>
-      prev.map((q) => (q.id === id ? { ...q, status: "Unconfirmed" } : q))
-    );
-    toast.warning(`Token ${token} skipped and moved to delayed list.`);
+    setSkipped((prev) => [...prev.filter((x) => x !== id), id]);
+    toast.warning(`Token ${token} skipped and moved to the end of the queue.`);
   };
 
-  const activeConsultation = queue.find((q) => q.status === "In Consultation");
-  const waitingPatients = filteredQueue.filter(
-    (q) => q.status === "Checked In" || q.status === "Confirmed"
-  );
+  const activeConsultations = filteredQueue.filter((q) => q.status === "In Consultation");
+  const waitingPatients = filteredQueue.filter(isWaiting);
 
   return (
     <DashboardShell>
       <PageHeader
         breadcrumbs={[
           { label: "NuvertOS", href: "/dashboard" },
-          { label: "Front Desk", href: "/patients" },
+          { label: "Front Desk", href: can("/patients") ? "/patients" : undefined },
           { label: "Queue Management" },
         ]}
         title="Real-Time OPD Token & Queue Console"
-        description="Live doctor consultation token caller, patient wait-time monitoring, and OPD flow dispatch."
+        description="Doctor consultation token caller, patient wait-time monitoring, and OPD flow dispatch."
       >
         <div className="flex items-center gap-2">
           <select
@@ -73,18 +89,18 @@ export default function QueueManagementPage() {
             className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
           >
             <option value="ALL">All Clinical OPDs</option>
-            <option value="Cardiology">Cardiology OPD</option>
-            <option value="Orthopaedics">Orthopaedics OPD</option>
-            <option value="Neurology">Neurology OPD</option>
-            <option value="General Surgery">Surgery OPD</option>
-            <option value="Obstetrics & Gynaecology">OBG OPD</option>
+            {[...new Set(doctors.map((d) => d.department))].map((d) => (
+              <option key={d} value={d}>
+                {d} OPD
+              </option>
+            ))}
           </select>
         </div>
       </PageHeader>
 
       {/* Live Now Banner */}
-      {activeConsultation && (
-        <div className="mb-6 p-5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {activeConsultations.map((activeConsultation) => (
+        <div key={activeConsultation.id} className="mb-6 p-5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className="w-14 h-14 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center font-mono font-extrabold text-2xl border border-white/30">
               {activeConsultation.tokenNumber}
@@ -111,16 +127,18 @@ export default function QueueManagementPage() {
             </button>
           </div>
         </div>
-      )}
+      ))}
 
       {/* Queue List Table */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Clock className="w-4 h-4 text-blue-600" />
             Active Tokens in Waiting Room ({waitingPatients.length} Waiting)
           </h2>
-          <span className="text-xs text-slate-400">Live Auto-Refresh: Active</span>
+          <RoleLink href="/appointments" className="text-xs font-semibold text-blue-600 hover:underline">
+            + Add Token
+          </RoleLink>
         </div>
 
         <div className="overflow-x-auto">
@@ -138,6 +156,13 @@ export default function QueueManagementPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredQueue.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="p-8 text-center text-slate-400">
+                    No tokens in this queue.
+                  </td>
+                </tr>
+              )}
               {filteredQueue.map((item) => (
                 <tr
                   key={item.id}
@@ -159,7 +184,7 @@ export default function QueueManagementPage() {
                   </td>
                   <td className="p-3">{item.department}</td>
                   <td className="p-3 font-mono text-slate-600 dark:text-slate-400">
-                    {item.queueWaitingMins || 15} mins
+                    {isWaiting(item) ? `${item.queueWaitingMins ?? 0} mins` : "-"}
                   </td>
                   <td className="p-3">
                     <span
@@ -174,14 +199,23 @@ export default function QueueManagementPage() {
                   </td>
                   <td className="p-3">
                     <StatusBadge status={item.status} />
+                    {skipped.includes(item.id) && isWaiting(item) && (
+                      <span className="ml-1 text-[10px] font-bold text-amber-600">Skipped</span>
+                    )}
                   </td>
                   <td className="p-3 text-right">
                     <div className="flex items-center justify-end gap-1.5">
-                      {item.status !== "In Consultation" && item.status !== "Completed" && (
+                      {item.status === "Confirmed" && (
                         <button
-                          onClick={() =>
-                            handleCallNext(item.id, item.patientName, item.tokenNumber)
-                          }
+                          onClick={() => handleCheckIn(item)}
+                          className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700"
+                        >
+                          Check-In
+                        </button>
+                      )}
+                      {isWaiting(item) && (
+                        <button
+                          onClick={() => handleCallNext(item)}
                           className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1 shadow-2xs"
                         >
                           <Play className="w-3 h-3" /> Call Token
@@ -195,6 +229,7 @@ export default function QueueManagementPage() {
                           Finish
                         </button>
                       )}
+                      {isWaiting(item) && (
                       <button
                         onClick={() => handleSkip(item.id, item.tokenNumber)}
                         className="p-1 rounded text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -202,6 +237,7 @@ export default function QueueManagementPage() {
                       >
                         <SkipForward className="w-4 h-4" />
                       </button>
+                      )}
                     </div>
                   </td>
                 </tr>

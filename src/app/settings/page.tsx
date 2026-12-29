@@ -4,6 +4,8 @@ import React from "react";
 import Link from "next/link";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
+import { canAccess } from "@/config/navigation";
+import { useAuth } from "@/contexts/AuthContext";
 import { 
   Building2, 
   MapPin, 
@@ -30,7 +32,7 @@ import {
 const SETTINGS_SECTIONS = [
   {
     title: "Hospital Profile & Registration",
-    desc: "Entity legal identifiers, ROHINI, GSTIN, PAN, and address",
+    desc: "Legal identifiers, ROHINI, GSTIN, PAN and address",
     href: "/settings/hospital",
     icon: Building2,
   },
@@ -145,6 +147,9 @@ const SETTINGS_SECTIONS = [
 ];
 
 export default function SettingsHubPage() {
+  const { user } = useAuth();
+  const sections = SETTINGS_SECTIONS.filter((s) => canAccess(user.role, s.href));
+
   return (
     <DashboardShell>
       <PageHeader
@@ -157,7 +162,7 @@ export default function SettingsHubPage() {
       />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {SETTINGS_SECTIONS.map((sec) => {
+        {sections.map((sec) => {
           const Icon = sec.icon;
           return (
             <Link

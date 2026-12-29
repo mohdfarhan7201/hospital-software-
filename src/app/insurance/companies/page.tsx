@@ -1,80 +1,73 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DataTable, Column } from "@/components/common/DataTable";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { Building2, Plus, Phone } from "lucide-react";
+import { newId } from "@/lib/store";
+import { Plus } from "lucide-react";
+import { toast } from "sonner";
+import { btnPrimary, btnSecondary, Field, inputCls, Modal, ModalActions } from "../../billing/_lib/ui";
+import { InsuranceCompany, useCompanies } from "../_lib/data";
 
-interface InsuranceCompany {
-  id: string;
-  name: string;
-  category: "Private Health Insurer" | "Public Sector (GIPSA PSU)" | "Standalone Health";
-  tollFree: string;
-  email: string;
-  cashlessNetworkStatus: "Empanelled Active" | "Under Renewal";
-}
-
-const mockCompanies: InsuranceCompany[] = [
-  {
-    id: "ic-1",
-    name: "Star Health and Allied Insurance Co Ltd",
-    category: "Standalone Health",
-    tollFree: "1800 425 2255",
-    email: "cashless@starhealth.in",
-    cashlessNetworkStatus: "Empanelled Active",
-  },
-  {
-    id: "ic-2",
-    name: "ICICI Lombard General Insurance Co Ltd",
-    category: "Private Health Insurer",
-    tollFree: "1800 2666",
-    email: "hospitalcashless@icicilombard.com",
-    cashlessNetworkStatus: "Empanelled Active",
-  },
-  {
-    id: "ic-3",
-    name: "HDFC ERGO General Insurance Co Ltd",
-    category: "Private Health Insurer",
-    tollFree: "1800 266 0700",
-    email: "healthclaims@hdfcergo.com",
-    cashlessNetworkStatus: "Empanelled Active",
-  },
-  {
-    id: "ic-4",
-    name: "New India Assurance Co Ltd (GIPSA)",
-    category: "Public Sector (GIPSA PSU)",
-    tollFree: "1800 209 1415",
-    email: "gipsadesk@newindia.co.in",
-    cashlessNetworkStatus: "Empanelled Active",
-  },
-];
+const CATEGORIES: InsuranceCompany["category"][] = ["Private Health Insurer", "Public Sector (GIPSA PSU)", "Standalone Health"];
 
 export default function InsuranceCompaniesPage() {
+  const [companies, setCompanies] = useCompanies();
+  const [form, setForm] = useState<{ name: string; category: InsuranceCompany["category"]; tollFree: string; email: string } | null>(null);
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form) return;
+    const name = form.name.trim();
+    if (!name || !form.tollFree.trim()) return void toast.error("Enter the name and helpline number.");
+    if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) return void toast.error("Enter a valid email address.");
+    if (companies.some((c) => c.name.toLowerCase() === name.toLowerCase())) return void toast.error("This insurer is already listed.");
+    setCompanies((prev) => [
+      { id: newId("ic"), name, category: form.category, tollFree: form.tollFree.trim(), email: form.email.trim(), cashlessNetworkStatus: "Empanelled Active" },
+      ...prev,
+    ]);
+    setForm(null);
+    toast.success(`${name} added.`);
+  };
+
+  const toggle = (c: InsuranceCompany) => {
+    const status = c.cashlessNetworkStatus === "Empanelled Active" ? "Under Renewal" : "Empanelled Active";
+    setCompanies((prev) => prev.map((x) => (x.id === c.id ? { ...x, cashlessNetworkStatus: status } : x)));
+    toast.success(`${c.name}: ${status}.`);
+  };
+
   const columns: Column<InsuranceCompany>[] = [
-    {
-      header: "Insurance Organization",
-      accessorKey: "name",
-      cell: (c) => <span className="font-bold text-slate-900 dark:text-slate-100">{c.name}</span>,
-    },
-    {
-      header: "Underwriter Category",
-      accessorKey: "category",
-    },
+    { header: "Insurance Organization", accessorKey: "name", sortable: true, cell: (c) => <span className="font-bold text-slate-900 dark:text-slate-100">{c.name}</span> },
+    { header: "Underwriter Category", accessorKey: "category" },
     {
       header: "Cashless Authorization Desk",
       cell: (c) => (
         <div>
-          <p className="font-semibold">{c.tollFree}</p>
-          <p className="text-[11px] text-slate-400">{c.email}</p>
+          <a href={`tel:${c.tollFree.replace(/\s/g, "")}`} className="font-semibold hover:underline">
+            {c.tollFree}
+          </a>
+          <p>
+            <a href={`mailto:${c.email}`} className="text-[11px] text-slate-400 hover:underline">
+              {c.email}
+            </a>
+          </p>
         </div>
       ),
     },
     {
       header: "Empanelment Status",
       accessorKey: "cashlessNetworkStatus",
-      cell: (c) => <StatusBadge status={c.cashlessNetworkStatus} />,
+      cell: (c) => <StatusBadge status={c.cashlessNetworkStatus} variant={c.cashlessNetworkStatus === "Empanelled Active" ? "success" : "warning"} />,
+    },
+    {
+      header: "Action",
+      cell: (c) => (
+        <button onClick={() => toggle(c)} className={btnSecondary}>
+          {c.cashlessNetworkStatus === "Empanelled Active" ? "Mark Under Renewal" : "Mark Active"}
+        </button>
+      ),
     },
   ];
 
@@ -87,15 +80,38 @@ export default function InsuranceCompaniesPage() {
           { label: "Empanelled Insurers" },
         ]}
         title="Empanelled Health Insurance Companies"
-        description="Directory of private health insurance underwriters, GIPSA public sector PSUs, and cashless hospital agreements."
-      />
+        description="Private underwriters, GIPSA public sector insurers and cashless agreements."
+      >
+        <button onClick={() => setForm({ name: "", category: CATEGORIES[0], tollFree: "", email: "" })} className={btnPrimary}>
+          <Plus className="w-4 h-4" /> Add Insurer
+        </button>
+      </PageHeader>
 
-      <DataTable
-        data={mockCompanies}
-        columns={columns}
-        searchPlaceholder="Search insurance companies..."
-        searchFields={["name", "category", "tollFree"]}
-      />
+      <DataTable data={companies} columns={columns} searchPlaceholder="Search insurance companies..." searchFields={["name", "category", "tollFree"]} exportFileName="nuvertos_insurers" />
+
+      {form && (
+        <Modal title="Add Insurance Company" onClose={() => setForm(null)}>
+          <form onSubmit={submit} noValidate className="space-y-3">
+            <Field label="Company Name">
+              <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} />
+            </Field>
+            <Field label="Category">
+              <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as InsuranceCompany["category"] })} className={inputCls}>
+                {CATEGORIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Toll Free / Helpline">
+              <input value={form.tollFree} onChange={(e) => setForm({ ...form, tollFree: e.target.value })} className={inputCls} />
+            </Field>
+            <Field label="Cashless Desk Email">
+              <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={inputCls} />
+            </Field>
+            <ModalActions onCancel={() => setForm(null)} submitLabel="Add Insurer" />
+          </form>
+        </Modal>
+      )}
     </DashboardShell>
   );
 }

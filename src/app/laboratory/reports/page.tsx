@@ -1,142 +1,134 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Printer } from "lucide-react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
-import { mockPatients } from "@/data/mockData";
-import { Printer, ShieldCheck, Download, FileText, CheckCircle2 } from "lucide-react";
-import { toast } from "sonner";
+import { useLabRequests, usePatients } from "@/lib/collections";
+import { PrintStyles, btnPrimary, cardCls, inputCls } from "../../settings/_ui";
+import { useHospitalProfile } from "../../settings/_data";
+import { flagClass, flagFor, useLabResults } from "../_data";
 
-export default function LabReportsViewPage() {
-  const patient = mockPatients[0]; // Rajesh Sharma
+function Report() {
+  const [requests] = useLabRequests();
+  const [results] = useLabResults();
+  const [patients] = usePatients();
+  const [profile] = useHospitalProfile();
+  const requested = useSearchParams().get("req");
+  const [picked, setPicked] = useState<string | null>(null);
+  const released = requests.filter((r) => (r.status === "Completed" || r.status === "Critical Alert") && results[r.requestNumber]?.authorizedBy);
+  const request = released.find((r) => r.requestNumber === (picked ?? requested)) ?? released[0];
+
+  if (!request) return <p className={`${cardCls} text-center text-[var(--muted-foreground)]`}>No lab reports have been released yet.</p>;
+
+  const result = results[request.requestNumber];
+  const patient = patients.find((p) => p.uhid === request.uhid);
+  const missing = requested && !picked && requested !== request.requestNumber;
 
   return (
-    <DashboardShell>
-      <PageHeader
-        breadcrumbs={[
-          { label: "NuvertOS", href: "/dashboard" },
-          { label: "Laboratory", href: "/laboratory" },
-          { label: "Diagnostic Report" },
-        ]}
-        title="Formal Diagnostic Laboratory Investigation Report"
-        description="NABL-formatted electronic diagnostic laboratory report with digital cryptographic signature and QR code."
-      >
-        <button
-          onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white shadow-xs"
-        >
-          <Printer className="w-3.5 h-3.5" /> Print Laboratory Report (PDF)
+    <>
+      <div className="max-w-3xl mx-auto flex flex-wrap items-center gap-2 mb-4 text-xs">
+        <select aria-label="Select report" value={request.requestNumber} onChange={(e) => setPicked(e.target.value)} className={`${inputCls} !w-full sm:!w-auto max-w-full`}>
+          {released.map((r) => (
+            <option key={r.id} value={r.requestNumber}>
+              {r.requestNumber} — {r.patientName}
+            </option>
+          ))}
+        </select>
+        <button type="button" onClick={() => window.print()} className={btnPrimary}>
+          <Printer className="w-3.5 h-3.5" /> Print / Save as PDF
         </button>
-      </PageHeader>
+        {missing && <span className="text-amber-600">The report for {requested} is not released yet.</span>}
+      </div>
 
-      {/* Formal Diagnostic Report Container */}
-      <div className="max-w-3xl mx-auto bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 shadow-xl text-xs space-y-6">
-        {/* Lab Header */}
-        <div className="flex items-start justify-between border-b pb-4 border-slate-200 dark:border-slate-800">
+      <div className="print-area max-w-3xl mx-auto bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-8 shadow-xl text-xs space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-4 border-slate-200 dark:border-slate-800">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-blue-600">NuvertOS Central Laboratory</h1>
+            <h1 className="text-xl font-bold tracking-tight text-blue-600">{profile.name}</h1>
             <p className="text-slate-500 font-medium">Department of Clinical Biochemistry & Hematology</p>
-            <p className="text-slate-400 text-[10px]">NABL Certificate No: MC-4190 • ISO 15189:2022 Certified</p>
+            <p className="text-slate-400 text-[10px]">
+              {profile.addressLine1}, {profile.city} - {profile.pincode} • {profile.phone}
+            </p>
           </div>
           <div className="text-right font-mono">
-            <p className="font-bold text-sm text-slate-800 dark:text-slate-200">LR-2026-00412</p>
-            <p className="text-slate-400 text-[10px]">Sample Collected: 17-Nov-2026 09:30 AM</p>
-            <p className="text-slate-400 text-[10px]">Reported: 17-Nov-2026 11:45 AM</p>
+            <p className="font-bold text-sm">{request.requestNumber}</p>
+            <p className="text-slate-400 text-[10px]">Ordered: {request.requestDate}</p>
+            <p className="text-slate-400 text-[10px]">Reported: {result.reportedAt}</p>
           </div>
         </div>
 
-        {/* Patient Demographics */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-100 dark:border-slate-800">
-          <div>
-            <span className="text-slate-400 text-[10px] uppercase font-bold">Patient Name</span>
-            <p className="font-bold text-slate-900 dark:text-slate-100">{patient.fullName}</p>
-          </div>
-          <div>
-            <span className="text-slate-400 text-[10px] uppercase font-bold">UHID</span>
-            <p className="font-mono font-bold text-blue-600">{patient.uhid}</p>
-          </div>
-          <div>
-            <span className="text-slate-400 text-[10px] uppercase font-bold">Age / Gender</span>
-            <p className="font-semibold text-slate-800 dark:text-slate-200">{patient.age} Y / {patient.gender}</p>
-          </div>
-          <div>
-            <span className="text-slate-400 text-[10px] uppercase font-bold">Referred By</span>
-            <p className="font-semibold text-slate-800 dark:text-slate-200">Dr. Arvind Subramaniam</p>
-          </div>
+          {(
+            [
+              ["Patient Name", request.patientName],
+              ["UHID", request.uhid],
+              ["Age / Gender", patient ? `${patient.age} Y / ${patient.gender}` : "-"],
+              ["Referred By", request.doctorName],
+            ] as const
+          ).map(([label, value]) => (
+            <div key={label}>
+              <span className="text-slate-400 text-[10px] uppercase font-bold">{label}</span>
+              <p className="font-bold">{value}</p>
+            </div>
+          ))}
         </div>
 
-        {/* Test Result Section */}
         <div className="space-y-4">
-          <h2 className="font-bold text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 border-b pb-1">
-            CARDIAC BIOMARKERS & METABOLIC PANEL
-          </h2>
-
-          <table className="w-full text-left">
-            <thead className="border-b text-slate-500 font-semibold text-[11px]">
-              <tr>
-                <th className="py-2">Test Investigation</th>
-                <th className="py-2 text-center">Observed Result</th>
-                <th className="py-2">Units</th>
-                <th className="py-2">Biological Reference Interval</th>
-                <th className="py-2 text-right">Methodology</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              <tr>
-                <td className="py-2.5 font-bold">High Sensitivity Cardiac Troponin-I</td>
-                <td className="py-2.5 text-center font-mono font-bold text-emerald-600">0.012</td>
-                <td className="py-2.5 font-mono text-slate-500">ng/mL</td>
-                <td className="py-2.5 font-mono">&lt; 0.04 (Normal)</td>
-                <td className="py-2.5 text-right text-slate-400">ECLIA (Cobas 6000)</td>
-              </tr>
-              <tr>
-                <td className="py-2.5 font-bold">Total Cholesterol</td>
-                <td className="py-2.5 text-center font-mono font-bold text-slate-900 dark:text-slate-100">168</td>
-                <td className="py-2.5 font-mono text-slate-500">mg/dL</td>
-                <td className="py-2.5 font-mono">&lt; 200 (Desirable)</td>
-                <td className="py-2.5 text-right text-slate-400">Enzymatic CHOD-PAP</td>
-              </tr>
-              <tr>
-                <td className="py-2.5 font-bold">HDL Cholesterol (Good)</td>
-                <td className="py-2.5 text-center font-mono font-bold text-slate-900 dark:text-slate-100">48</td>
-                <td className="py-2.5 font-mono text-slate-500">mg/dL</td>
-                <td className="py-2.5 font-mono">&gt; 40</td>
-                <td className="py-2.5 text-right text-slate-400">Direct Clearance</td>
-              </tr>
-              <tr>
-                <td className="py-2.5 font-bold">LDL Cholesterol (Calculated)</td>
-                <td className="py-2.5 text-center font-mono font-bold text-slate-900 dark:text-slate-100">88</td>
-                <td className="py-2.5 font-mono text-slate-500">mg/dL</td>
-                <td className="py-2.5 font-mono">&lt; 100 (Optimal in CAD)</td>
-                <td className="py-2.5 text-right text-slate-400">Friedewald Equation</td>
-              </tr>
-              <tr>
-                <td className="py-2.5 font-bold">Triglycerides</td>
-                <td className="py-2.5 text-center font-mono font-bold text-slate-900 dark:text-slate-100">142</td>
-                <td className="py-2.5 font-mono text-slate-500">mg/dL</td>
-                <td className="py-2.5 font-mono">&lt; 150 (Normal)</td>
-                <td className="py-2.5 text-right text-slate-400">GPO-PAP Method</td>
-              </tr>
-            </tbody>
-          </table>
+          <h2 className="font-bold text-xs uppercase tracking-wider border-b pb-1">{request.tests.join(" • ")}</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="border-b text-slate-500 font-semibold text-[11px]">
+                <tr>
+                  <th className="py-2">Investigation</th>
+                  <th className="py-2 text-center">Result</th>
+                  <th className="py-2">Units</th>
+                  <th className="py-2">Reference Interval</th>
+                  <th className="py-2 text-right">Flag</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {result.params.map((param, i) => {
+                  const flag = flagFor(param);
+                  return (
+                    <tr key={i}>
+                      <td className="py-2.5 font-bold">{param.parameter}</td>
+                      <td className="py-2.5 text-center font-mono font-bold">{param.value}</td>
+                      <td className="py-2.5 font-mono text-slate-500">{param.unit}</td>
+                      <td className="py-2.5 font-mono">{param.reference}</td>
+                      <td className="py-2.5 text-right">{flag !== "-" && <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${flagClass(flag)}`}>{flag}</span>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
 
-        {/* Pathologist Sign-off Block */}
-        <div className="pt-8 border-t border-slate-200 dark:border-slate-800 flex items-end justify-between">
-          <div className="text-[10px] text-slate-400">
-            <p>*** End of Diagnostic Laboratory Report ***</p>
-            <p className="mt-0.5">This report is released with 256-bit PKI digital signature.</p>
-          </div>
+        <div className="pt-8 border-t border-slate-200 dark:border-slate-800 flex items-end justify-between gap-3">
+          <p className="text-[10px] text-slate-400">*** End of Laboratory Report ***</p>
           <div className="text-right">
-            <span className="inline-block px-3 py-1 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] text-emerald-600 mb-1 font-bold">
-              DIGITALLY VERIFIED
-            </span>
-            <p className="font-bold text-slate-900 dark:text-slate-100 text-xs">Dr. Pooja V. Patil</p>
-            <p className="text-[10px] text-slate-500">MBBS, MD (Pathology) • Reg: MMC-2012/04/1029</p>
-            <p className="text-[10px] text-slate-400">Senior Consultant Pathologist</p>
+            <p className="font-bold text-xs">{result.authorizedBy}</p>
+            <p className="text-[10px] text-slate-500">Authorized Signatory</p>
           </div>
         </div>
       </div>
+    </>
+  );
+}
+
+export default function LabReportsViewPage() {
+  return (
+    <DashboardShell>
+      <PrintStyles />
+      <PageHeader
+        breadcrumbs={[{ label: "NuvertOS", href: "/dashboard" }, { label: "Laboratory" }, { label: "Diagnostic Report" }]}
+        title="Laboratory Investigation Reports"
+        description="Released reports, ready to print or save as PDF."
+      />
+      <Suspense fallback={null}>
+        <Report />
+      </Suspense>
     </DashboardShell>
   );
 }

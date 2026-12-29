@@ -1,59 +1,170 @@
 "use client";
 
-import React, { useState } from "react";
-import Link from "next/link";
+import React, { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DataTable, Column } from "@/components/common/DataTable";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { mockSurgeries, mockPatients, mockDoctors } from "@/data/mockData";
+import { useSurgeries, usePatients, useDoctors } from "@/lib/collections";
+import { newId, todayISO } from "@/lib/store";
 import { SurgeryRecord } from "@/types";
-import { Scissors, Plus, Play, CheckCircle } from "lucide-react";
+import { Plus } from "lucide-react";
 import { toast } from "sonner";
+import { useAccess, Modal, inputCls, btnPrimary, btnSecondary } from "@/app/ipd/_shared";
+import { otRooms, parseSlot, formatSlot } from "../_ot";
+import { SurgeryStep } from "../_actions";
 
-export default function SurgerySchedulingPage() {
-  const [surgeries, setSurgeries] = useState<SurgeryRecord[]>(mockSurgeries);
-  const [showAddModal, setShowAddModal] = useState(false);
+const anesthetists = ["Dr. Neha Agarwal", "Dr. Sameer Joshi", "Dr. Farah Khan"];
 
-  const [patientId, setPatientId] = useState(mockPatients[0].id);
-  const [surgeonId, setSurgeonId] = useState(mockDoctors[2].id);
-  const [surgeryName, setSurgeryName] = useState("Coronary Artery Bypass Graft (CABG)");
-  const [otRoom, setOtRoom] = useState("OT Suite 02 (Major Laparoscopy)");
-  const [scheduledTime, setScheduledTime] = useState("Tomorrow 09:00 AM");
+function BookingForm({ onClose }: { onClose: () => void }) {
+  const [surgeries, setSurgeries] = useSurgeries();
+  const [patients] = usePatients();
+  const [doctors] = useDoctors();
+  const [form, setForm] = useState({
+    uhid: "",
+    surgeryName: "",
+    surgeonId: "",
+    anesthetist: anesthetists[0],
+    otRoom: otRooms[0].name,
+    date: todayISO(),
+    time: "09:00",
+    duration: "90",
+  });
 
-  const handleBookSurgery = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const patient = mockPatients.find((p) => p.id === patientId) || mockPatients[0];
-    const surgeon = mockDoctors.find((d) => d.id === surgeonId) || mockDoctors[2];
-
-    const newSurgery: SurgeryRecord = {
-      id: `surg-${Date.now()}`,
-      surgeryNumber: `OT-2026-${Math.floor(100 + Math.random() * 900)}`,
+    const patient = patients.find((p) => p.uhid === form.uhid);
+    const surgeon = doctors.find((d) => d.id === form.surgeonId);
+    const duration = Number(form.duration);
+    if (!patient || !surgeon || !form.surgeryName.trim() || !form.date || !form.time || !(duration >= 15)) {
+      toast.error("Please complete every field (duration at least 15 minutes).");
+      return;
+    }
+    const slot = formatSlot(form.date, form.time);
+    const start = parseSlot(slot)!.minutes;
+    const clash = surgeries.find((s) => {
+      const other = parseSlot(s.scheduledTime);
+      return (
+        s.status !== "Completed" &&
+        s.otRoom === form.otRoom &&
+        other?.date === form.date &&
+        start < other.minutes + s.durationMins &&
+        other.minutes < start + duration
+      );
+    });
+    if (clash) {
+      toast.error(`${form.otRoom} is already booked at that time (${clash.surgeryNumber}).`);
+      return;
+    }
+    const highest = Math.max(0, ...surgeries.map((s) => Number(s.surgeryNumber.split("-").pop()) || 0));
+    const record: SurgeryRecord = {
+      id: newId("surg"),
+      surgeryNumber: `OT-${form.date.slice(0, 4)}-${String(highest + 1).padStart(3, "0")}`,
       uhid: patient.uhid,
       patientName: patient.fullName,
-      surgeryName,
-      otRoom,
+      surgeryName: form.surgeryName.trim(),
+      otRoom: form.otRoom,
       leadSurgeon: surgeon.name,
-      anesthetist: "Dr. Neha Agarwal",
-      scheduledTime,
-      durationMins: 90,
+      anesthetist: form.anesthetist,
+      scheduledTime: slot,
+      durationMins: duration,
       status: "Scheduled",
     };
+    setSurgeries((prev) => [record, ...prev]);
+    toast.success(`Surgery ${record.surgeryNumber} scheduled in ${record.otRoom}.`);
+    onClose();
+  };
 
-    setSurgeries([newSurgery, ...surgeries]);
-    setShowAddModal(false);
-    toast.success(`Surgery ${newSurgery.surgeryNumber} scheduled in ${otRoom}!`);
+  const set = (key: keyof typeof form, value: string) => setForm((f) => ({ ...f, [key]: value }));
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-3">
+      <label className="block font-semibold">
+        Patient
+        <select required value={form.uhid} onChange={(e) => set("uhid", e.target.value)} className={`${inputCls} mt-1`}>
+          <option value="">Select patient...</option>
+          {patients.map((p) => (
+            <option key={p.id} value={p.uhid}>
+              {p.fullName} ({p.uhid})
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block font-semibold">
+        Procedure Name
+        <input required value={form.surgeryName} onChange={(e) => set("surgeryName", e.target.value)} className={`${inputCls} mt-1`} />
+      </label>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label className="block font-semibold">
+          Lead Surgeon
+          <select required value={form.surgeonId} onChange={(e) => set("surgeonId", e.target.value)} className={`${inputCls} mt-1`}>
+            <option value="">Select surgeon...</option>
+            {doctors.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name} ({d.department})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block font-semibold">
+          Anesthetist
+          <select value={form.anesthetist} onChange={(e) => set("anesthetist", e.target.value)} className={`${inputCls} mt-1`}>
+            {anesthetists.map((a) => (
+              <option key={a}>{a}</option>
+            ))}
+          </select>
+        </label>
+        <label className="block font-semibold">
+          OT Suite
+          <select value={form.otRoom} onChange={(e) => set("otRoom", e.target.value)} className={`${inputCls} mt-1`}>
+            {otRooms.map((r) => (
+              <option key={r.name}>{r.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="block font-semibold">
+          Duration (minutes)
+          <input type="number" required min={15} max={900} value={form.duration} onChange={(e) => set("duration", e.target.value)} className={`${inputCls} mt-1`} />
+        </label>
+        <label className="block font-semibold">
+          Date
+          <input type="date" required min={todayISO()} value={form.date} onChange={(e) => set("date", e.target.value)} className={`${inputCls} mt-1`} />
+        </label>
+        <label className="block font-semibold">
+          Start Time
+          <input type="time" required value={form.time} onChange={(e) => set("time", e.target.value)} className={`${inputCls} mt-1`} />
+        </label>
+      </div>
+      <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+        <button type="button" onClick={onClose} className={btnSecondary}>
+          Cancel
+        </button>
+        <button type="submit" className={btnPrimary}>
+          Confirm Surgery Slot
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function SurgeryBoard() {
+  const router = useRouter();
+  const [surgeries, setSurgeries] = useSurgeries();
+  const booking = useSearchParams().get("book") === "1";
+  const [open, setOpen] = useState(booking);
+
+  const close = () => {
+    setOpen(false);
+    if (booking) router.replace("/operation-theatre/surgeries");
   };
 
   const columns: Column<SurgeryRecord>[] = [
-    {
-      header: "OT ID",
-      accessorKey: "surgeryNumber",
-      cell: (s) => <span className="font-mono font-bold text-rose-600">{s.surgeryNumber}</span>,
-    },
+    { header: "OT ID", accessorKey: "surgeryNumber", sortable: true, cell: (s) => <span className="font-mono font-bold text-rose-600">{s.surgeryNumber}</span> },
     {
       header: "Patient",
       accessorKey: "patientName",
+      sortable: true,
       cell: (s) => (
         <div>
           <p className="font-bold">{s.patientName}</p>
@@ -61,155 +172,76 @@ export default function SurgerySchedulingPage() {
         </div>
       ),
     },
+    { header: "Procedure Name", accessorKey: "surgeryName", cell: (s) => <span className="font-semibold">{s.surgeryName}</span> },
+    { header: "OT Room", accessorKey: "otRoom" },
+    { header: "Lead Surgeon", accessorKey: "leadSurgeon" },
+    { header: "Schedule", accessorKey: "scheduledTime", sortable: true, cell: (s) => `${s.scheduledTime} (${s.durationMins}m)` },
+    { header: "Status", accessorKey: "status", cell: (s) => <StatusBadge status={s.status} /> },
     {
-      header: "Procedure Name",
-      accessorKey: "surgeryName",
-      cell: (s) => <span className="font-semibold text-slate-800 dark:text-slate-200">{s.surgeryName}</span>,
-    },
-    {
-      header: "OT Room",
-      accessorKey: "otRoom",
-    },
-    {
-      header: "Lead Surgeon",
-      accessorKey: "leadSurgeon",
-    },
-    {
-      header: "Schedule",
-      accessorKey: "scheduledTime",
-      cell: (s) => `${s.scheduledTime} (${s.durationMins}m)`,
-    },
-    {
-      header: "Status",
-      accessorKey: "status",
-      cell: (s) => <StatusBadge status={s.status} />,
+      header: "Actions",
+      cell: (s) => (
+        <div className="flex items-center gap-2">
+          <SurgeryStep surgery={s} />
+          {(s.status === "Scheduled" || s.status === "Pre-Op Ready") && (
+            <button
+              type="button"
+              className={`${btnSecondary} !text-rose-600`}
+              onClick={() => {
+                if (!window.confirm(`Cancel ${s.surgeryNumber} (${s.surgeryName}) for ${s.patientName}?`)) return;
+                setSurgeries((prev) => prev.filter((x) => x.id !== s.id));
+                toast.success(`Booking ${s.surgeryNumber} cancelled.`);
+              }}
+            >
+              Cancel
+            </button>
+          )}
+        </div>
+      ),
     },
   ];
 
   return (
-    <DashboardShell>
-      <PageHeader
-        breadcrumbs={[
-          { label: "NuvertOS", href: "/dashboard" },
-          { label: "Operation Theatre", href: "/operation-theatre" },
-          { label: "Surgeries Directory" },
-        ]}
-        title="Operation Theatre Surgery Scheduling & Log"
-        description="Master roster of elective and emergency surgical procedures, lead surgeons, anesthetists, and theater bookings."
-      >
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white"
-        >
+    <>
+      <div className="mb-3 flex justify-end">
+        <button type="button" onClick={() => setOpen(true)} className={btnPrimary}>
           <Plus className="w-4 h-4" /> Schedule New Surgery
         </button>
-      </PageHeader>
-
+      </div>
       <DataTable
         data={surgeries}
         columns={columns}
         searchPlaceholder="Search surgeries by procedure, surgeon, patient..."
-        searchFields={["surgeryName", "patientName", "leadSurgeon", "surgeryNumber", "otRoom"]}
+        searchFields={["surgeryName", "patientName", "leadSurgeon", "surgeryNumber", "otRoom", "uhid"]}
+        exportFileName="surgeries"
+        filters={[
+          {
+            key: "status",
+            label: "Statuses",
+            options: ["Scheduled", "Pre-Op Ready", "In Progress", "Post-Op Recovery", "Completed"].map((s) => ({ label: s, value: s })),
+          },
+        ]}
       />
-
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-          <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-2xl text-xs space-y-4">
-            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              Schedule New Surgical Procedure
-            </h3>
-
-            <form onSubmit={handleBookSurgery} className="space-y-4">
-              <div>
-                <label className="block font-semibold mb-1">Select Patient</label>
-                <select
-                  aria-label="Select Patient for Surgery"
-                  value={patientId}
-                  onChange={(e) => setPatientId(e.target.value)}
-                  className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800"
-                >
-                  {mockPatients.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.fullName} ({p.uhid})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Procedure Name</label>
-                <input
-                  type="text"
-                  required
-                  value={surgeryName}
-                  onChange={(e) => setSurgeryName(e.target.value)}
-                  className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800 font-semibold"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Lead Surgeon</label>
-                  <select
-                    aria-label="Lead Surgeon"
-                    value={surgeonId}
-                    onChange={(e) => setSurgeonId(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800"
-                  >
-                    {mockDoctors.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} ({d.department})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1">OT Suite</label>
-                  <select
-                    aria-label="OT Suite"
-                    value={otRoom}
-                    onChange={(e) => setOtRoom(e.target.value)}
-                    className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800"
-                  >
-                    <option>OT Suite 01 (Laminar Flow Ortho)</option>
-                    <option>OT Suite 02 (Major Laparoscopy)</option>
-                    <option>OT Suite 03 (Neurosurgery)</option>
-                    <option>Minor OT (Daycare)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Scheduled Date & Time</label>
-                <input
-                  type="text"
-                  required
-                  value={scheduledTime}
-                  onChange={(e) => setScheduledTime(e.target.value)}
-                  className="w-full p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-lg border font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-lg bg-blue-600 text-white font-semibold"
-                >
-                  Confirm Surgery Slot
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {open && (
+        <Modal title="Schedule New Surgical Procedure" onClose={close}>
+          <BookingForm onClose={close} />
+        </Modal>
       )}
+    </>
+  );
+}
+
+export default function SurgerySchedulingPage() {
+  const { crumb } = useAccess();
+  return (
+    <DashboardShell>
+      <PageHeader
+        breadcrumbs={[{ label: "NuvertOS", href: "/dashboard" }, crumb("Operation Theatre", "/operation-theatre"), { label: "Surgery Scheduling" }]}
+        title="Operation Theatre Surgery Scheduling & Log"
+        description="Elective and emergency procedures, lead surgeons, anesthetists and theatre bookings."
+      />
+      <Suspense fallback={null}>
+        <SurgeryBoard />
+      </Suspense>
     </DashboardShell>
   );
 }

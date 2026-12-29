@@ -7,17 +7,35 @@ import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DataTable, Column } from "@/components/common/DataTable";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { Patient } from "@/types";
-import { mockPatients } from "@/data/mockData";
+import { usePatients } from "@/lib/collections";
+import { BookAppointmentModal } from "@/components/dashboard/BookAppointmentModal";
+import { Avatar, RoleLink, useCan } from "@/components/dashboard/shared";
 import { formatDate } from "@/lib/utils";
-import { Plus, Eye, Calendar, FileText, Phone, UserCheck } from "lucide-react";
-import { toast } from "sonner";
+import { Plus, Eye, Calendar } from "lucide-react";
 
 export default function PatientsListPage() {
   const router = useRouter();
-  const [patients, setPatients] = useState<Patient[]>(mockPatients);
+  const [patients] = usePatients();
+  const can = useCan();
+  const [bookFor, setBookFor] = useState<string | null>(null);
 
-  const columns: Column<Patient>[] = [
+  // Flat rows so search, sort and CSV export work on every visible value.
+  const rows = patients.map((p) => ({
+    id: p.id,
+    uhid: p.uhid,
+    fullName: p.fullName,
+    age: p.age,
+    gender: p.gender,
+    mobile: p.mobile,
+    bloodGroup: p.bloodGroup,
+    city: p.address.city,
+    state: p.address.state,
+    registrationDate: p.registrationDate,
+    status: p.status,
+  }));
+  type Row = (typeof rows)[number];
+
+  const columns: Column<Row>[] = [
     {
       header: "UHID",
       accessorKey: "uhid",
@@ -34,20 +52,10 @@ export default function PatientsListPage() {
       sortable: true,
       cell: (p) => (
         <div className="flex items-center gap-3">
-          {p.photoUrl ? (
-            <img
-              src={p.photoUrl}
-              alt={p.fullName}
-              className="w-9 h-9 rounded-full object-cover ring-2 ring-[var(--primary)]/20 shrink-0 shadow-xs"
-            />
-          ) : (
-            <div className="w-9 h-9 rounded-full bg-[var(--primary)]/10 text-[var(--primary)] font-bold flex items-center justify-center text-xs shrink-0">
-              {p.fullName.slice(0, 2)}
-            </div>
-          )}
+          <Avatar name={p.fullName} src={patients.find((x) => x.id === p.id)?.photoUrl} />
           <div>
             <p className="font-bold text-[var(--foreground)]">{p.fullName}</p>
-            <p className="text-[11px] text-[var(--muted-foreground)]">{p.address.city}, {p.address.state}</p>
+            <p className="text-[11px] text-[var(--muted-foreground)]">{[p.city, p.state].filter(Boolean).join(", ") || "-"}</p>
           </div>
         </div>
       ),
@@ -102,13 +110,15 @@ export default function PatientsListPage() {
           >
             <Eye className="w-4 h-4" />
           </Link>
-          <Link
-            href={`/appointments`}
-            className="p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-emerald-600"
-            title="Schedule Appointment"
-          >
-            <Calendar className="w-4 h-4" />
-          </Link>
+          {can("/appointments") && (
+            <button
+              onClick={() => setBookFor(p.id)}
+              className="p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-emerald-600"
+              title="Schedule Appointment"
+            >
+              <Calendar className="w-4 h-4" />
+            </button>
+          )}
         </div>
       ),
     },
@@ -125,20 +135,20 @@ export default function PatientsListPage() {
         title="Patient Management & Directory"
         description="Comprehensive master patient index (MPI) with unique health identifier (UHID), registration records, and clinical histories."
       >
-        <Link
+        <RoleLink
           href="/patients/new"
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
         >
           <Plus className="w-4 h-4" />
           <span>Register New Patient</span>
-        </Link>
+        </RoleLink>
       </PageHeader>
 
       <DataTable
-        data={patients}
+        data={rows}
         columns={columns}
         searchPlaceholder="Search by UHID, patient name, phone, or city..."
-        searchFields={["uhid", "fullName", "mobile"]}
+        searchFields={["uhid", "fullName", "mobile", "city"]}
         filters={[
           {
             key: "status",
@@ -156,12 +166,15 @@ export default function PatientsListPage() {
             options: [
               { label: "Male", value: "Male" },
               { label: "Female", value: "Female" },
+              { label: "Other", value: "Other" },
             ],
           },
         ]}
         exportFileName="nuvertos_patients_master"
         onRowClick={(patient) => router.push(`/patients/${patient.uhid}`)}
       />
+
+      {bookFor && <BookAppointmentModal initialPatientId={bookFor} onClose={() => setBookFor(null)} />}
     </DashboardShell>
   );
 }

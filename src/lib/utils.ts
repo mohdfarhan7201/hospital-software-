@@ -40,6 +40,13 @@ export function generateUHID(): string {
   return `NU-${new Date().getFullYear()}-${random}`;
 }
 
+function csvText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value)) return value.map(csvText).join("; ");
+  if (typeof value === "object") return Object.values(value).map(csvText).filter(Boolean).join(" ");
+  return String(value);
+}
+
 export function exportToCSV(arg1: any, arg2?: any) {
   let rows: Record<string, any>[] = [];
   let filename = "export";
@@ -64,7 +71,7 @@ export function exportToCSV(arg1: any, arg2?: any) {
       .map((row) =>
         keys
           .map((k) => {
-            let val = row[k] === null || row[k] === undefined ? "" : String(row[k]);
+            let val = csvText(row[k]);
             val = val.replace(/"/g, '""');
             if (val.search(/("|,|\n)/g) >= 0) {
               val = `"${val}"`;
@@ -75,7 +82,8 @@ export function exportToCSV(arg1: any, arg2?: any) {
       )
       .join("\n");
 
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  // The BOM makes Excel read ₹ and other non-ASCII text correctly.
+  const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.setAttribute("href", url);
@@ -83,4 +91,5 @@ export function exportToCSV(arg1: any, arg2?: any) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

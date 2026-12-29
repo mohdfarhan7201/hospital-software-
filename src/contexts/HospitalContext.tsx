@@ -1,8 +1,11 @@
 "use client";
 
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext } from "react";
 import { Branch, Appointment } from "@/types";
 import { mockBranches, mockAppointments } from "@/data/mockData";
+import { useStore } from "@/lib/store";
+import { useAppointments } from "@/lib/collections";
+import { useBranchRecords } from "@/app/settings/_data";
 
 export interface NotificationItem {
   id: string;
@@ -79,13 +82,16 @@ const HospitalContext = createContext<HospitalContextType>({
 });
 
 export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentBranch, setCurrentBranch] = useState<Branch>(mockBranches[0]);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(initialNotifications);
-  const [unconfirmedAppointments, setUnconfirmedAppointments] = useState<Appointment[]>(initialUnconfirmedList);
+  const [branchId, setBranchId] = useStore("branchId", mockBranches[0].id);
+  const [notifications, setNotifications] = useStore("notifications", initialNotifications);
+  const [appointments, setAppointments] = useAppointments();
 
-  const setBranch = (branchId: string) => {
-    const found = mockBranches.find((b) => b.id === branchId);
-    if (found) setCurrentBranch(found);
+  const [branches] = useBranchRecords();
+  const currentBranch = branches.find((b) => b.id === branchId) ?? branches[0] ?? mockBranches[0];
+  const unconfirmedAppointments = appointments.filter((a) => a.status === "Unconfirmed");
+
+  const setBranch = (id: string) => {
+    if (branches.some((b) => b.id === id)) setBranchId(id);
   };
 
   const markAsRead = (id: string) => {
@@ -98,13 +104,12 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   };
 
-  const confirmAppointment = (id: string) => {
-    setUnconfirmedAppointments((prev) => prev.filter((a) => a.id !== id));
+  const setStatus = (id: string, status: Appointment["status"]) => {
+    setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
   };
 
-  const rejectAppointment = (id: string) => {
-    setUnconfirmedAppointments((prev) => prev.filter((a) => a.id !== id));
-  };
+  const confirmAppointment = (id: string) => setStatus(id, "Confirmed");
+  const rejectAppointment = (id: string) => setStatus(id, "Cancelled");
 
   const unreadCount = notifications.filter((n) => !n.read).length;
   const unconfirmedCount = unconfirmedAppointments.length;
@@ -113,7 +118,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     <HospitalContext.Provider
       value={{
         currentBranch,
-        branches: mockBranches,
+        branches,
         setBranch,
         notifications,
         unreadCount,

@@ -1,101 +1,47 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DataTable, Column } from "@/components/common/DataTable";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { Droplet } from "lucide-react";
+import { todayISO } from "@/lib/store";
+import { formatDate } from "@/lib/utils";
+import { FormModal, btnPrimary } from "../../settings/_ui";
+import { BloodBag, COMPONENTS, ComponentKey, GROUPS, isExpired, makeBag, nextBagSeq, useBloodBags } from "../_data";
 
-interface BloodBag {
-  id: string;
-  bagNumber: string;
-  bloodGroup: string;
-  component: "Packed Red Blood Cells (PRBC)" | "Fresh Frozen Plasma (FFP)" | "Platelet Concentrate";
-  volumeMl: number;
-  collectionDate: string;
-  expiryDate: string;
-  storageTemp: string;
-  serologyStatus: "Non-Reactive (HIV/HCV/HBsAg Clear)";
-}
+type Row = BloodBag & { componentName: string; state: "In Stock" | "Expired" };
 
-const mockBags: BloodBag[] = [
-  {
-    id: "bg-1",
-    bagNumber: "BB-2026-4412",
-    bloodGroup: "O+",
-    component: "Packed Red Blood Cells (PRBC)",
-    volumeMl: 350,
-    collectionDate: "12 Nov 2026",
-    expiryDate: "24 Dec 2026 (42 Days)",
-    storageTemp: "+2°C to +6°C (Blood Bank Refrigerator #01)",
-    serologyStatus: "Non-Reactive (HIV/HCV/HBsAg Clear)",
-  },
-  {
-    id: "bg-2",
-    bagNumber: "BB-2026-4413",
-    bloodGroup: "B+",
-    component: "Fresh Frozen Plasma (FFP)",
-    volumeMl: 220,
-    collectionDate: "10 Nov 2026",
-    expiryDate: "09 Nov 2027 (1 Year)",
-    storageTemp: "-30°C Ultra Deep Freezer #02",
-    serologyStatus: "Non-Reactive (HIV/HCV/HBsAg Clear)",
-  },
-  {
-    id: "bg-3",
-    bagNumber: "BB-2026-4414",
-    bloodGroup: "A+",
-    component: "Platelet Concentrate",
-    volumeMl: 60,
-    collectionDate: "15 Nov 2026",
-    expiryDate: "20 Nov 2026 (5 Days)",
-    storageTemp: "+22°C Platelet Agitator Incubator",
-    serologyStatus: "Non-Reactive (HIV/HCV/HBsAg Clear)",
-  },
-];
+const COMPONENT_KEYS = Object.keys(COMPONENTS) as ComponentKey[];
 
 export default function BloodInventoryPage() {
-  const columns: Column<BloodBag>[] = [
+  const [bags, setBags] = useBloodBags();
+  const [adding, setAdding] = useState(false);
+  const rows: Row[] = bags.map((b) => ({ ...b, componentName: COMPONENTS[b.component].name, state: isExpired(b) ? "Expired" : "In Stock" }));
+
+  const discard = (row: Row) => {
+    if (!window.confirm(`Discard bag ${row.bagNumber}? It will be removed from stock.`)) return;
+    setBags((prev) => prev.filter((b) => b.id !== row.id));
+    toast.success(`Bag ${row.bagNumber} discarded`);
+  };
+
+  const columns: Column<Row>[] = [
+    { header: "Bag No.", key: "bagNumber", sortable: true, render: (b) => <span className="font-mono font-bold text-xs text-rose-600">{b.bagNumber}</span> },
+    { header: "Group", key: "bloodGroup", sortable: true, render: (b) => <span className="font-mono font-bold">{b.bloodGroup}</span> },
+    { header: "Component", key: "componentName" },
+    { header: "Volume", render: (b) => `${COMPONENTS[b.component].volume} mL` },
+    { header: "Collected", key: "collectionDate", sortable: true, render: (b) => formatDate(b.collectionDate) },
+    { header: "Expiry", key: "expiryDate", sortable: true, render: (b) => formatDate(b.expiryDate) },
+    { header: "Storage", render: (b) => <span className="text-[11px] text-slate-500">{COMPONENTS[b.component].storage}</span> },
+    { header: "State", key: "state", render: (b) => <StatusBadge status={b.state} variant={b.state === "Expired" ? "danger" : "success"} /> },
     {
-      header: "Unit / Bag No.",
-      accessorKey: "bagNumber",
-      cell: (b) => <span className="font-mono font-bold text-xs text-rose-600">{b.bagNumber}</span>,
-    },
-    {
-      header: "Blood Group",
-      accessorKey: "bloodGroup",
-      cell: (b) => (
-        <span className="font-mono font-bold text-sm px-2.5 py-0.5 rounded bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300">
-          {b.bloodGroup}
-        </span>
-      ),
-    },
-    {
-      header: "Component Fraction",
-      accessorKey: "component",
-    },
-    {
-      header: "Volume",
-      accessorKey: "volumeMl",
-      cell: (b) => `${b.volumeMl} mL`,
-    },
-    {
-      header: "Expiry Date",
-      accessorKey: "expiryDate",
-    },
-    {
-      header: "Storage Location",
-      accessorKey: "storageTemp",
-      cell: (b) => <span className="text-[11px] text-slate-500">{b.storageTemp}</span>,
-    },
-    {
-      header: "Transfusion Safety",
-      accessorKey: "serologyStatus",
-      cell: (b) => (
-        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-          {b.serologyStatus}
-        </span>
+      header: "Actions",
+      render: (b) => (
+        <button type="button" aria-label={`Discard ${b.bagNumber}`} title="Discard unit" onClick={() => discard(b)} className="p-1.5 rounded hover:bg-[var(--muted)] text-rose-600">
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
       ),
     },
   ];
@@ -103,21 +49,53 @@ export default function BloodInventoryPage() {
   return (
     <DashboardShell>
       <PageHeader
-        breadcrumbs={[
-          { label: "NuvertOS", href: "/dashboard" },
-          { label: "Blood Bank", href: "/blood-bank" },
-          { label: "Blood Inventory" },
-        ]}
-        title="Component Blood Inventory & Cold Chain Tracking"
-        description="Individual barcoded blood bag unit inventory, storage temperature loggers, and component shelf-life monitors."
+        breadcrumbs={[{ label: "NuvertOS", href: "/dashboard" }, { label: "Blood Bank", href: "/blood-bank" }, { label: "Blood Inventory" }]}
+        title="Component Blood Inventory"
+        description="Every screened blood bag with its expiry date and storage location."
+        actions={
+          <button type="button" onClick={() => setAdding(true)} className={btnPrimary}>
+            <Plus className="w-4 h-4" /> Add Blood Unit
+          </button>
+        }
       />
 
       <DataTable
-        data={mockBags}
+        data={rows}
         columns={columns}
-        searchPlaceholder="Search blood inventory by bag number, blood group, component..."
-        searchFields={["bagNumber", "bloodGroup", "component"]}
+        searchPlaceholder="Search by bag number, group or component..."
+        searchFields={["bagNumber", "bloodGroup", "componentName"]}
+        filters={[
+          { key: "bloodGroup", label: "Groups", options: GROUPS.map((g) => ({ label: g, value: g })) },
+          { key: "component", label: "Components", options: COMPONENT_KEYS.map((k) => ({ label: COMPONENTS[k].name, value: k })) },
+        ]}
+        exportFileName="blood-inventory"
+        pageSize={10}
       />
+
+      {adding && (
+        <FormModal
+          title="Add Blood Unit"
+          subtitle="Only units that have passed HIV / HCV / HBsAg screening"
+          fields={[
+            { name: "bloodGroup", label: "Blood Group", type: "select", options: GROUPS },
+            { name: "component", label: "Component", type: "select", options: COMPONENT_KEYS },
+            { name: "collectionDate", label: "Collection Date", type: "date", required: true },
+            { name: "units", label: "Number of Units", type: "number", required: true, min: 1, max: 20 },
+          ]}
+          initial={{ collectionDate: todayISO(), units: "1" }}
+          onSubmit={(v) => {
+            if (v.collectionDate > todayISO()) return "Collection date cannot be in the future";
+            const units = Math.floor(Number(v.units));
+            setBags((prev) => {
+              const start = nextBagSeq(prev);
+              const added = Array.from({ length: units }, (_, i) => makeBag(start + i, v.bloodGroup, v.component as ComponentKey, v.collectionDate));
+              return [...added, ...prev];
+            });
+            toast.success(`${units} unit(s) added to stock`);
+          }}
+          onClose={() => setAdding(false)}
+        />
+      )}
     </DashboardShell>
   );
 }

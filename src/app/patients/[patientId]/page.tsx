@@ -2,17 +2,35 @@
 
 import React, { useState, use } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { mockPatients, mockInvoices, mockMedicines, mockAppointments } from "@/data/mockData";
+import {
+  useAppointments,
+  useClaims,
+  useDoctors,
+  useInvoices,
+  useLabRequests,
+  usePatients,
+} from "@/lib/collections";
+import { newId, todayISO } from "@/lib/store";
+import { useAuth } from "@/contexts/AuthContext";
+import { BookAppointmentModal } from "@/components/dashboard/BookAppointmentModal";
+import {
+  Avatar,
+  Modal,
+  ModalActions,
+  NotFound,
+  RoleLink,
+  downloadText,
+  inputClass,
+  labelClass,
+  useCan,
+} from "@/components/dashboard/shared";
 import { Patient } from "@/types";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import {
   User,
-  Heart,
-  Phone,
   Calendar,
   FileText,
   Pill,
@@ -22,11 +40,8 @@ import {
   Plus,
   Clock,
   Printer,
-  Edit3,
-  Stethoscope,
   AlertCircle,
   FileCheck,
-  CheckCircle2,
   FolderOpen,
   MapPin,
   Download,
@@ -34,43 +49,100 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+type TabId = "overview" | "visits" | "clinical" | "prescriptions" | "payments" | "claims" | "files" | "notes";
+
 export default function Patient360Page({ params }: { params: Promise<{ patientId: string }> }) {
-  const resolvedParams = use(params);
-  const router = useRouter();
-  const patientId = resolvedParams?.patientId as string;
+  const patientId = decodeURIComponent(use(params).patientId);
+  const [patients] = usePatients();
 
   // Find patient by UHID or ID
-  const patient: Patient =
-    mockPatients.find((p) => p.uhid === patientId || p.id === patientId) || mockPatients[0];
+  const patient = patients.find((p) => p.uhid === patientId || p.id === patientId);
 
-  const [activeTab, setActiveTab] = useState<
-    | "overview"
-    | "visits"
-    | "clinical"
-    | "prescriptions"
-    | "services"
-    | "payments"
-    | "files"
-    | "claims"
-    | "notes"
-  >("overview");
+  if (!patient) {
+    return (
+      <DashboardShell>
+        <NotFound title="Patient not found" message={`No patient record exists for "${patientId}".`} />
+      </DashboardShell>
+    );
+  }
+  return <Patient360 key={patient.id} patient={patient} />;
+}
 
+function Patient360({ patient }: { patient: Patient & { maritalStatus?: string } }) {
+  const { user } = useAuth();
+  const can = useCan();
+  const [, setPatients] = usePatients();
+  const [appointments] = useAppointments();
+  const [invoices] = useInvoices();
+  const [claims] = useClaims();
+  const [labRequests] = useLabRequests();
+  const [doctors] = useDoctors();
+
+  const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [showAddVisitModal, setShowAddVisitModal] = useState(false);
-  const [newVisitReason, setNewVisitReason] = useState("");
-  const [newVisitDoctor, setNewVisitDoctor] = useState("Dr. Arvind Subramaniam");
+  const [showNoteModal, setShowNoteModal] = useState(false);
+  const [noteDoctor, setNoteDoctor] = useState("");
+  const [diagnosis, setDiagnosis] = useState("");
+  const [icd10, setIcd10] = useState("");
+  const [plan, setPlan] = useState("");
 
-  const patientInvoices = mockInvoices.filter(
-    (inv) => inv.uhid === patient.uhid || inv.patientName.includes(patient.fullName.split(" ")[0])
-  );
+  const patientInvoices = invoices.filter((inv) => inv.uhid === patient.uhid);
+  const billable = patientInvoices.filter((i) => i.status !== "Cancelled" && i.status !== "Refunded");
+  const totalBilled = billable.reduce((a, b) => a + b.totalAmount, 0);
+  const totalPaid = billable.reduce((a, b) => a + b.paidAmount, 0);
+  const outstanding = billable.reduce((a, b) => a + b.outstandingAmount, 0);
+  const visits = appointments.filter((a) => a.patientId === patient.id || a.uhid === patient.uhid);
+  const patientClaims = claims.filter((c) => c.uhid === patient.uhid);
+  const reports = labRequests.filter((r) => r.uhid === patient.uhid);
+  const encounters = patient.clinicalEncounterHistory ?? [];
+  const vitals = patient.medicalSummary?.recentVitals;
+  const canAddVisit = can("/appointments");
 
-  const totalBilled = patientInvoices.reduce((a, b) => a + b.totalAmount, 0);
-  const totalPaid = patientInvoices.reduce((a, b) => a + b.paidAmount, 0);
-  const outstanding = patientInvoices.reduce((a, b) => a + b.outstandingAmount, 0);
+  const openNoteModal = () => {
+    setNoteDoctor(doctors.some((d) => d.name === user.name) ? user.name : "");
+    setDiagnosis("");
+    setIcd10("");
+    setPlan("");
+    setShowNoteModal(true);
+  };
 
-  const handleCreateVisit = (e: React.FormEvent) => {
+  const handleSaveNote = (e: React.FormEvent) => {
     e.preventDefault();
-    setShowAddVisitModal(false);
-    toast.success(`New OPD consultation visit created for ${patient.fullName} with ${newVisitDoctor}`);
+    const doctor = doctors.find((d) => d.name === noteDoctor);
+    if (!doctor || !diagnosis.trim() || !plan.trim()) {
+      toast.error("Doctor, diagnosis and treatment plan are required.");
+      return;
+    }
+    const note = {
+      id: newId("cn"),
+      date: todayISO(),
+      doctorName: doctor.name,
+      department: doctor.department,
+      diagnosis: diagnosis.trim(),
+      icd10: icd10.trim() || "Not coded",
+      treatmentPlan: plan.trim(),
+    };
+    setPatients((prev) =>
+      prev.map((p) =>
+        p.id === patient.id ? { ...p, clinicalNotesList: [note, ...(p.clinicalNotesList ?? [])] } : p
+      )
+    );
+    setShowNoteModal(false);
+    toast.success("Clinical note saved to the patient record.");
+  };
+
+  const downloadReport = (r: (typeof reports)[number]) => {
+    downloadText(
+      `${r.requestNumber}.txt`,
+      [
+        "NuvertOS - Laboratory Request Summary",
+        `Request: ${r.requestNumber}`,
+        `Patient: ${patient.fullName} (${patient.uhid})`,
+        `Requested by: ${r.doctorName} on ${r.requestDate}`,
+        `Tests: ${r.tests.join(", ")}`,
+        `Status: ${r.status}`,
+      ].join("\n")
+    );
   };
 
   const tabs = [
@@ -89,18 +161,20 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
       <PageHeader
         breadcrumbs={[
           { label: "NuvertOS", href: "/dashboard" },
-          { label: "Patients", href: "/patients" },
+          { label: "Patients", href: can("/patients") ? "/patients" : undefined },
           { label: `Patient 360 (${patient.uhid})` },
         ]}
         title={`Patient 360: ${patient.fullName}`}
         description="Comprehensive longitudinal Electronic Medical Record (EMR) and hospital clinical encounter profile."
       >
-        <button
-          onClick={() => setShowAddVisitModal(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
-        >
-          <Plus className="w-4 h-4" /> Add Visit Encounter
-        </button>
+        {canAddVisit && (
+          <button
+            onClick={() => setShowAddVisitModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
+          >
+            <Plus className="w-4 h-4" /> Add Visit Encounter
+          </button>
+        )}
         <button
           onClick={() => window.print()}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 transition-colors"
@@ -113,14 +187,7 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs mb-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-4">
-            <div className="relative shrink-0">
-              <img
-                src={patient.photoUrl || "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&auto=format&fit=crop&q=80"}
-                alt={patient.fullName}
-                className="w-16 h-16 rounded-2xl object-cover ring-2 ring-[var(--primary)]/30 shadow-md"
-              />
-              <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 ring-2 ring-[var(--card)]" title="Active Patient" />
-            </div>
+            <Avatar name={patient.fullName} src={patient.photoUrl} className="w-16 h-16 rounded-2xl text-lg" />
             <div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
@@ -143,8 +210,13 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
                   <strong>Mobile:</strong> {patient.mobile}
                 </span>
                 <span>
-                  <strong>City:</strong> {patient.address.city}, {patient.address.state}
+                  <strong>City:</strong> {[patient.address?.city, patient.address?.state].filter(Boolean).join(", ") || "-"}
                 </span>
+                {patient.maritalStatus && (
+                  <span>
+                    <strong>Marital Status:</strong> {patient.maritalStatus}
+                  </span>
+                )}
                 {patient.abhaId && (
                   <span className="font-mono text-emerald-600 dark:text-emerald-400">
                     <strong>ABHA:</strong> {patient.abhaId}
@@ -155,25 +227,25 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
           </div>
 
           {/* Financial summary snapshot */}
-          <div className="flex items-center gap-3 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-lg border border-slate-200/80 dark:border-slate-700/80">
+          <div className="flex flex-wrap items-center gap-3 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-lg border border-slate-200/80 dark:border-slate-700/80">
             <div>
               <p className="text-[10px] text-slate-400 uppercase font-semibold">Total Billed</p>
               <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                {formatCurrency(totalBilled || 28544)}
+                {formatCurrency(totalBilled)}
               </p>
             </div>
             <div className="h-6 w-px bg-slate-200 dark:bg-slate-700" />
             <div>
               <p className="text-[10px] text-slate-400 uppercase font-semibold">Collected</p>
               <p className="text-xs font-bold text-emerald-600">
-                {formatCurrency(totalPaid || 22000)}
+                {formatCurrency(totalPaid)}
               </p>
             </div>
             <div className="h-6 w-px bg-slate-200 dark:bg-slate-700" />
             <div>
               <p className="text-[10px] text-slate-400 uppercase font-semibold">Due Balance</p>
               <p className="text-xs font-bold text-rose-600">
-                {formatCurrency(outstanding || 6544)}
+                {formatCurrency(outstanding)}
               </p>
             </div>
           </div>
@@ -200,7 +272,7 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
           return (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
+              onClick={() => setActiveTab(tab.id as TabId)}
               className={`flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
                 isActive
                   ? "border-blue-600 text-blue-600 dark:text-blue-400 bg-blue-50/50 dark:bg-blue-950/20"
@@ -225,36 +297,33 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
                   <Activity className="w-4 h-4 text-blue-600" />
                   Latest Recorded Vitals
                 </h3>
-                <span className="text-[11px] text-slate-400">
-                  {patient.medicalSummary?.recentVitals?.recordedAt || "Today, 10:30 AM"}
-                </span>
+                <span className="text-[11px] text-slate-400">{vitals?.recordedAt}</span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-                  <p className="text-[11px] text-slate-400">Blood Pressure</p>
-                  <p className="text-base font-bold text-slate-900 dark:text-slate-100 mt-1 font-mono">
-                    {patient.medicalSummary?.recentVitals?.bloodPressure || "128/82 mmHg"}
-                  </p>
+              {vitals ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+                    <p className="text-[11px] text-slate-400">Blood Pressure</p>
+                    <p className="text-base font-bold text-slate-900 dark:text-slate-100 mt-1 font-mono">{vitals.bloodPressure}</p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+                    <p className="text-[11px] text-slate-400">Pulse / Heart Rate</p>
+                    <p className="text-base font-bold text-slate-900 dark:text-slate-100 mt-1 font-mono">{vitals.pulseRate} bpm</p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+                    <p className="text-[11px] text-slate-400">Body Temp</p>
+                    <p className="text-base font-bold text-slate-900 dark:text-slate-100 mt-1 font-mono">{vitals.temperature}°F</p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+                    <p className="text-[11px] text-slate-400">Oxygen Sat (SpO2)</p>
+                    <p className="text-base font-bold text-emerald-600 mt-1 font-mono">{vitals.spO2}%</p>
+                  </div>
                 </div>
-                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-                  <p className="text-[11px] text-slate-400">Pulse / Heart Rate</p>
-                  <p className="text-base font-bold text-slate-900 dark:text-slate-100 mt-1 font-mono">
-                    {patient.medicalSummary?.recentVitals?.pulseRate || 76} bpm
-                  </p>
-                </div>
-                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-                  <p className="text-[11px] text-slate-400">Body Temp</p>
-                  <p className="text-base font-bold text-slate-900 dark:text-slate-100 mt-1 font-mono">
-                    {patient.medicalSummary?.recentVitals?.temperature || 98.4}°F
-                  </p>
-                </div>
-                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-                  <p className="text-[11px] text-slate-400">Oxygen Sat (SpO2)</p>
-                  <p className="text-base font-bold text-emerald-600 mt-1 font-mono">
-                    {patient.medicalSummary?.recentVitals?.spO2 || 99}%
-                  </p>
-                </div>
-              </div>
+              ) : (
+                <p className="text-xs text-slate-400 py-4 text-center">No vitals recorded yet.</p>
+              )}
+              <RoleLink href="/clinical/vitals" className="inline-block mt-3 text-xs font-semibold text-blue-600 hover:underline">
+                Record vitals →
+              </RoleLink>
             </div>
 
             {/* Longitudinal Medical Timeline */}
@@ -264,7 +333,8 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
                 Longitudinal Encounter History
               </h3>
               <div className="relative pl-6 space-y-6 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200 dark:before:bg-slate-800">
-                {(patient.clinicalEncounterHistory || []).map((enc, idx) => (
+                {encounters.length === 0 && <p className="text-xs text-slate-400">No past encounters recorded.</p>}
+                {encounters.map((enc, idx) => (
                   <div key={enc.id || idx} className="relative">
                     <div
                       className={`absolute -left-6 top-1 w-3 h-3 rounded-full ring-4 ring-white dark:ring-slate-900 ${
@@ -291,6 +361,12 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
                     <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
                       {enc.notes}
                     </p>
+                    <Link
+                      href={`/patients/${patient.uhid}/visits/${enc.id}`}
+                      className="text-[11px] font-semibold text-blue-600 hover:underline"
+                    >
+                      View encounter →
+                    </Link>
                   </div>
                 ))}
               </div>
@@ -411,13 +487,16 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               Consultation & Appointment History
             </h3>
-            <button
-              onClick={() => setShowAddVisitModal(true)}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white"
-            >
-              + Book Visit
-            </button>
+            {canAddVisit && (
+              <button
+                onClick={() => setShowAddVisitModal(true)}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white"
+              >
+                + Add Visit
+              </button>
+            )}
           </div>
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500">
               <tr>
@@ -430,23 +509,23 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {mockAppointments
-                .filter((a) => a.patientId === patient.id || a.uhid === patient.uhid)
-                .map((apt, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                    <td className="p-3 font-mono font-bold text-blue-600">{apt.tokenNumber}</td>
-                    <td className="p-3">{apt.appointmentDate}</td>
-                    <td className="p-3 font-semibold text-slate-800 dark:text-slate-200">
-                      {apt.doctorName}
-                    </td>
-                    <td className="p-3">{apt.department}</td>
-                    <td className="p-3">{apt.visitType}</td>
-                    <td className="p-3">
-                      <StatusBadge status={apt.status} />
-                    </td>
-                  </tr>
-                ))}
-              {mockAppointments.filter((a) => a.patientId === patient.id || a.uhid === patient.uhid).length === 0 && (
+              {visits.map((apt) => (
+                <tr key={apt.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                  <td className="p-3 font-mono font-bold">
+                    <Link href={`/patients/${patient.uhid}/visits/${apt.id}`} className="text-blue-600 hover:underline">
+                      {apt.tokenNumber}
+                    </Link>
+                  </td>
+                  <td className="p-3">{formatDate(apt.appointmentDate)}</td>
+                  <td className="p-3 font-semibold text-slate-800 dark:text-slate-200">{apt.doctorName}</td>
+                  <td className="p-3">{apt.department}</td>
+                  <td className="p-3">{apt.visitType}</td>
+                  <td className="p-3">
+                    <StatusBadge status={apt.status} />
+                  </td>
+                </tr>
+              ))}
+              {visits.length === 0 && (
                 <tr>
                   <td colSpan={6} className="p-6 text-center text-slate-400">
                     No appointment records found for this patient.
@@ -455,6 +534,7 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
               )}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -471,12 +551,13 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
               </p>
             </div>
             <span className="text-xs px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 font-semibold border border-blue-200 dark:border-blue-900">
-              {patient.clinicalEncounterHistory?.length || 0} Encounters Logged
+              {encounters.length} Encounters Logged
             </span>
           </div>
 
           <div className="space-y-4 pt-2">
-            {(patient.clinicalEncounterHistory || []).map((enc) => (
+            {encounters.length === 0 && <p className="text-xs text-slate-400">No past encounters recorded.</p>}
+            {encounters.map((enc) => (
               <div
                 key={enc.id}
                 className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2 text-xs"
@@ -533,12 +614,12 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
                     Prescribed by <strong>{rx.doctorName}</strong> ({rx.department}) • Date: {rx.date} • Validity: {rx.validityDays} Days
                   </p>
                 </div>
-                <Link
+                <RoleLink
                   href="/prescriptions"
                   className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors"
                 >
                   + Write New Rx
-                </Link>
+                </RoleLink>
               </div>
 
               <div className="space-y-3">
@@ -572,6 +653,9 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
             <div className="p-8 text-center text-slate-400">
               <Pill className="w-8 h-8 mx-auto mb-2 opacity-50" />
               <p>No active prescriptions logged for this patient.</p>
+              <RoleLink href="/prescriptions" className="inline-block mt-3 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white">
+                + Write New Rx
+              </RoleLink>
             </div>
           )}
         </div>
@@ -589,13 +673,14 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
                 Total Billed: {formatCurrency(totalBilled)} | Total Paid: {formatCurrency(totalPaid)} | Balance Due: {formatCurrency(outstanding)}
               </p>
             </div>
-            <Link
+            <RoleLink
               href="/billing"
               className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors"
             >
               + Generate Bill
-            </Link>
+            </RoleLink>
           </div>
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500">
               <tr>
@@ -633,6 +718,7 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
               )}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -648,12 +734,12 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
                 Policy verification, digital pre-auth approvals, queries, and claim settlement tracker.
               </p>
             </div>
-            <Link
-              href="/tpa-claims"
+            <RoleLink
+              href="/insurance/claims"
               className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white"
             >
-              Open TPA Portal
-            </Link>
+              Open Claims Desk
+            </RoleLink>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
@@ -672,7 +758,7 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
                 {patient.insurance?.tpaName || "Direct Hospital Billing"}
               </p>
               <p className="text-slate-500 mt-1">
-                Pre-Auth Desk Status: <span className="font-semibold text-emerald-600">Approved</span>
+                Latest claim: <span className="font-semibold">{patientClaims[0]?.status ?? "None filed"}</span>
               </p>
             </div>
             <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
@@ -681,10 +767,32 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
                 {formatCurrency(patient.insurance?.sumInsured || 0)}
               </p>
               <p className="text-slate-500 mt-1">
-                Valid till: {patient.insurance?.validTill || "2027-12-31"}
+                Valid till: {patient.insurance?.validTill || "N/A"}
               </p>
             </div>
           </div>
+
+          {patientClaims.length === 0 ? (
+            <p className="text-xs text-slate-400 text-center py-4">No claims filed for this patient.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+              {patientClaims.map((c) => (
+                <div key={c.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-mono font-bold text-blue-600">{c.claimId}</p>
+                    <p className="text-slate-500">
+                      {c.insuranceCompany} • submitted {formatDate(c.submissionDate)}
+                    </p>
+                  </div>
+                  <p>
+                    Claimed {formatCurrency(c.claimAmount)}
+                    {c.approvedAmount ? ` • Approved ${formatCurrency(c.approvedAmount)}` : ""}
+                  </p>
+                  <StatusBadge status={c.status} />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -694,61 +802,43 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
           <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Diagnostic Reports & PACS Imaging Archive
+                Laboratory Reports
               </h3>
-              <p className="text-xs text-slate-500">
-                Certified lab results, DICOM imaging links, ultrasound studies, and consent records.
-              </p>
+              <p className="text-xs text-slate-500">Lab requests for this patient, with downloadable summaries.</p>
             </div>
-            <Link
-              href="/lab-results"
+            <RoleLink
+              href="/laboratory/reports"
               className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white"
             >
               Central Laboratory
-            </Link>
+            </RoleLink>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <FileCheck className="w-8 h-8 text-blue-600 shrink-0" />
-                <div>
-                  <p className="font-bold text-slate-900 dark:text-slate-100">
-                    Latest Diagnostic Investigation Summary.pdf
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Central Clinical Pathology • Signed by Chief Pathologist
-                  </p>
+          {reports.length === 0 ? (
+            <p className="text-xs text-slate-400 text-center py-6">No documents on file for this patient yet.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              {reports.map((r) => (
+                <div key={r.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <FileCheck className="w-8 h-8 text-blue-600 shrink-0" />
+                    <div>
+                      <p className="font-bold text-slate-900 dark:text-slate-100">{r.requestNumber}</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">{r.tests.join(", ")}</p>
+                      <p className="text-[11px] text-slate-500">{r.status}</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => downloadReport(r)}
+                    title="Download summary"
+                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Download className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                  </button>
                 </div>
-              </div>
-              <button
-                onClick={() => toast.success("Diagnostic report download initiated")}
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <Download className="w-4 h-4 text-slate-600 dark:text-slate-300" />
-              </button>
+              ))}
             </div>
-
-            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <Activity className="w-8 h-8 text-purple-600 shrink-0" />
-                <div>
-                  <p className="font-bold text-slate-900 dark:text-slate-100">
-                    PACS Radiology Imaging Scan & DICOM.dcm
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    High-Res Multi-slice Imaging Archive • Modality: Digital
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => toast.success("Opening PACS DICOM Viewer...")}
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <FolderOpen className="w-4 h-4 text-purple-600" />
-              </button>
-            </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -764,15 +854,18 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
                 Formal clinical assessment, differential diagnosis, and post-discharge treatment directives.
               </p>
             </div>
-            <button
-              onClick={() => toast.success("Doctor clinical note drafted successfully")}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white"
-            >
-              + Add Clinical Note
-            </button>
+            {can("/clinical/notes") && (
+              <button
+                onClick={openNoteModal}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white"
+              >
+                + Add Clinical Note
+              </button>
+            )}
           </div>
 
           <div className="space-y-4 pt-2">
+            {!patient.clinicalNotesList?.length && <p className="text-xs text-slate-400 text-center py-4">No progress notes yet.</p>}
             {(patient.clinicalNotesList || []).map((note) => (
               <div
                 key={note.id}
@@ -804,67 +897,41 @@ export default function Patient360Page({ params }: { params: Promise<{ patientId
         </div>
       )}
 
-      {/* Add Visit Modal */}
       {showAddVisitModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-4">
-          <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-6">
-            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 mb-1">
-              Create New OPD Encounter
-            </h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Patient: {patient.fullName} ({patient.uhid})
-            </p>
+        <BookAppointmentModal checkIn initialPatientId={patient.id} onClose={() => setShowAddVisitModal(false)} />
+      )}
 
-            <form onSubmit={handleCreateVisit} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold mb-1 text-slate-700 dark:text-slate-300">
-                  Attending Consultant
-                </label>
-                <select
-                  aria-label="Attending Consultant"
-                  value={newVisitDoctor}
-                  onChange={(e) => setNewVisitDoctor(e.target.value)}
-                  className="w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                >
-                  <option>Dr. Arvind Subramaniam (Cardiology)</option>
-                  <option>Dr. Radhika Kulkarni (Neurology)</option>
-                  <option>Dr. Sandeep Chawla (Orthopaedics)</option>
-                  <option>Dr. Meenakshi Sundaram (OBG)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1 text-slate-700 dark:text-slate-300">
-                  Chief Complaint / Reason for Visit
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  placeholder="e.g. Mild palpitations and shortness of breath since 2 days..."
-                  value={newVisitReason}
-                  onChange={(e) => setNewVisitReason(e.target.value)}
-                  className="w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddVisitModal(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700"
-                >
-                  Generate Token & Check-In
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {showNoteModal && (
+        <Modal
+          title="Add Clinical Note"
+          subtitle={`${patient.fullName} (${patient.uhid})`}
+          onClose={() => setShowNoteModal(false)}
+        >
+          <form onSubmit={handleSaveNote} className="space-y-3 text-xs">
+            <div>
+              <label className={labelClass}>Doctor</label>
+              <select aria-label="Doctor" required value={noteDoctor} onChange={(e) => setNoteDoctor(e.target.value)} className={inputClass}>
+                <option value="">Select doctor</option>
+                {doctors.map((d) => (
+                  <option key={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>Diagnosis</label>
+              <input required value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} className={inputClass} />
+            </div>
+            <div>
+              <label className={labelClass}>ICD-10 Code (optional)</label>
+              <input value={icd10} onChange={(e) => setIcd10(e.target.value)} className={inputClass} />
+            </div>
+            <div>
+              <label className={labelClass}>Treatment Plan</label>
+              <textarea required rows={3} value={plan} onChange={(e) => setPlan(e.target.value)} className={inputClass} />
+            </div>
+            <ModalActions onCancel={() => setShowNoteModal(false)} submitLabel="Save Note" />
+          </form>
+        </Modal>
       )}
     </DashboardShell>
   );

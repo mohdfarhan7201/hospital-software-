@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { toast } from "sonner";
-import { Sliders, Save, ShieldAlert, CheckCircle2, Lock } from "lucide-react";
+import { useAudit, useDraft } from "../_ui";
+import { Save } from "lucide-react";
 
-export default function SystemRulesPage() {
-  const [rules, setRules] = useState({
+const RULES_SEED = {
     autoGenerateUHID: true,
     uhidPrefix: "NU-2026-",
     requireAbhaOnRegistration: false,
@@ -19,11 +19,19 @@ export default function SystemRulesPage() {
     enableCriticalLabPanicSms: true,
     allowDiscountWithoutAdminOtp: false,
     taxInclusivePharmacyPricing: true,
-  });
+};
+
+export default function SystemRulesPage() {
+  const { value: rules, change: setRules, save, discard, dirty } = useDraft("systemRules", RULES_SEED);
+  const audit = useAudit();
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    toast.success("Institutional business rules and workflow constraints updated");
+    if (!rules.uhidPrefix.trim()) return void toast.error("UHID prefix cannot be empty");
+    if (!dirty) return void toast.info("No changes to save");
+    save();
+    audit("SYSTEM_RULES_UPDATED", "Institutional rules", "Workflow rules changed", "WARNING");
+    toast.success("System rules saved");
   };
 
   return (
@@ -33,7 +41,7 @@ export default function SystemRulesPage() {
         description="Global operational policies, UHID numbering schemes, OPD follow-up validity, financial concession thresholds, and automated bed turnover constraints"
         breadcrumbs={[
           { label: "Dashboard", href: "/dashboard" },
-          { label: "Settings", href: "/settings/hospital" },
+          { label: "Settings", href: "/settings" },
           { label: "System Rules" },
         ]}
       />
@@ -164,7 +172,12 @@ export default function SystemRulesPage() {
           </div>
         </div>
 
-        <div className="flex justify-end">
+        <div className="flex justify-end gap-3">
+          {dirty && (
+            <button type="button" onClick={discard} className="px-4 py-2.5 rounded-lg border border-[var(--border)] font-semibold">
+              Discard Changes
+            </button>
+          )}
           <button
             type="submit"
             className="px-6 py-2.5 rounded-lg bg-[var(--primary)] text-white font-semibold flex items-center gap-2 hover:opacity-90 transition-opacity"

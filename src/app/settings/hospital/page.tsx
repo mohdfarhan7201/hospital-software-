@@ -1,36 +1,28 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { toast } from "sonner";
-import { Building2, Save, Upload, MapPin, Phone, Mail, Globe, Award, ShieldCheck } from "lucide-react";
+import { useAudit, useDraft } from "../_ui";
+import { PROFILE_SEED } from "../_data";
+import { Building2, Save, MapPin, Award } from "lucide-react";
 
 export default function HospitalSettingsPage() {
-  const [profile, setProfile] = useState({
-    name: "NuvertOS Memorial Hospital & Research Centre",
-    tagline: "Advanced Multispecialty Tertiary Healthcare Institute",
-    registrationNo: "DEL-HOSP-2024-9042",
-    rohiniCode: "890042",
-    pan: "AAACN4820P",
-    gstin: "07AAACN4820P1Z4",
-    phone: "+91 11 4820 0000",
-    emergencyPhone: "+91 11 4820 9999 (Toll-Free 1066)",
-    email: "contact@nuvertos-memorial.org",
-    billingEmail: "billing@nuvertos-memorial.org",
-    website: "https://www.nuvertos.org",
-    addressLine1: "Plot No. 12, Institutional Area, Sector 62",
-    city: "New Delhi",
-    state: "Delhi NCR",
-    pincode: "110075",
-    nabhStatus: "Fully Accredited (5th Edition)",
-    nabhExpiry: "2028-11-30",
-    bedCapacity: 250,
-  });
+  const { value: profile, change: setProfile, save, discard, dirty } = useDraft("hospitalProfile", PROFILE_SEED);
+  const audit = useAudit();
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    toast.success("Hospital profile and regulatory credentials saved successfully");
+    if (!profile.name.trim()) return void toast.error("Hospital name is required");
+    if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$/.test(profile.gstin.trim().toUpperCase()))
+      return void toast.error("GSTIN must be 15 characters, e.g. 27AAACN4820P1Z4");
+    if (!/^[0-9]{6}$/.test(profile.pincode.trim())) return void toast.error("PIN code must be 6 digits");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email)) return void toast.error("Enter a valid official email");
+    if (profile.bedCapacity < 1) return void toast.error("Bed capacity must be at least 1");
+    save();
+    audit("HOSPITAL_PROFILE_UPDATED", profile.name, "Hospital profile saved");
+    toast.success("Hospital profile saved. It now appears on printed reports.");
   };
 
   return (
@@ -40,7 +32,7 @@ export default function HospitalSettingsPage() {
         description="Master healthcare entity identifiers, statutory licenses (ROHINI, GSTIN, PAN), NABH accreditation, and letterhead contact details"
         breadcrumbs={[
           { label: "Dashboard", href: "/dashboard" },
-          { label: "Settings", href: "/settings/hospital" },
+          { label: "Settings", href: "/settings" },
           { label: "Hospital Profile" },
         ]}
       />
@@ -243,6 +235,11 @@ export default function HospitalSettingsPage() {
 
         {/* Submit */}
         <div className="flex justify-end gap-3">
+          {dirty && (
+            <button type="button" onClick={discard} className="px-4 py-2.5 rounded-lg border border-[var(--border)] font-semibold text-xs">
+              Discard Changes
+            </button>
+          )}
           <button
             type="submit"
             className="px-6 py-2.5 rounded-lg bg-[var(--primary)] text-white hover:opacity-90 font-semibold text-xs flex items-center gap-2 shadow-sm transition-opacity"

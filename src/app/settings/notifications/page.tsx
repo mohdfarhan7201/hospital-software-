@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { toast } from "sonner";
-import { Bell, Smartphone, Mail, MessageSquare, Save, CheckCircle2 } from "lucide-react";
+import { btnPrimary, btnSecondary, useAudit, useDraft } from "../_ui";
+import { Save } from "lucide-react";
 
 interface NotificationChannelRule {
   id: string;
@@ -26,14 +27,18 @@ const INITIAL_RULES: NotificationChannelRule[] = [
 ];
 
 export default function NotificationSettingsPage() {
-  const [rules, setRules] = useState<NotificationChannelRule[]>(INITIAL_RULES);
+  const { value: rules, change: setRules, save, discard, dirty } = useDraft("notificationRules", INITIAL_RULES);
+  const audit = useAudit();
 
   const toggleChannel = (id: string, channel: "sms" | "whatsapp" | "email" | "inApp") => {
-    setRules(rules.map(r => r.id === id ? { ...r, [channel]: !r[channel] } : r));
+    setRules(rules.map((r) => (r.id === id ? { ...r, [channel]: !r[channel] } : r)));
   };
 
   const handleSave = () => {
-    toast.success("Notification delivery preferences and gateway routes saved");
+    if (!dirty) return void toast.info("No changes to save");
+    save();
+    audit("NOTIFICATION_RULES_UPDATED", "Dispatch matrix", "Delivery channels changed");
+    toast.success("Notification delivery preferences saved");
   };
 
   return (
@@ -43,16 +48,20 @@ export default function NotificationSettingsPage() {
         description="Configure SMS (DLT registered), WhatsApp Business API, transactional email, and browser push notifications for patients and clinical staff"
         breadcrumbs={[
           { label: "Dashboard", href: "/dashboard" },
-          { label: "Settings", href: "/settings/hospital" },
+          { label: "Settings", href: "/settings" },
           { label: "Notification Settings" },
         ]}
         actions={
-          <button
-            onClick={handleSave}
-            className="px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white hover:opacity-90 flex items-center gap-1.5"
-          >
-            <Save className="w-3.5 h-3.5" /> Save Delivery Rules
-          </button>
+          <div className="flex items-center gap-2">
+            {dirty && (
+              <button type="button" onClick={discard} className={btnSecondary}>
+                Discard
+              </button>
+            )}
+            <button type="button" onClick={handleSave} className={btnPrimary}>
+              <Save className="w-3.5 h-3.5" /> Save Delivery Rules
+            </button>
+          </div>
         }
       />
 
@@ -86,6 +95,7 @@ export default function NotificationSettingsPage() {
                     <td key={ch} className="px-3 py-3 text-center">
                       <input
                         type="checkbox"
+                        aria-label={`${ch} for ${rule.event}`}
                         checked={rule[ch]}
                         onChange={() => toggleChannel(rule.id, ch)}
                         className="rounded text-[var(--primary)] focus:ring-[var(--primary)] cursor-pointer"

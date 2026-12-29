@@ -1,89 +1,105 @@
 "use client";
 
 import React, { useState } from "react";
-import Link from "next/link";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DataTable, Column } from "@/components/common/DataTable";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { mockInvoices } from "@/data/mockData";
+import { useAuth } from "@/contexts/AuthContext";
+import { canAccess } from "@/config/navigation";
 import { BillingInvoice } from "@/types";
 import { formatCurrency } from "@/lib/utils";
-import { CreditCard, QrCode, CheckCircle, IndianRupee } from "lucide-react";
+import { CheckCircle, IndianRupee, Printer } from "lucide-react";
 import { toast } from "sonner";
+import { isCollectable, PAY_MODES, PayMode, printReceipt, Receipt, statusVariant, useBilling } from "../_lib/data";
+import { btnPrimary, btnSecondary, btnSuccess, Details, Field, inputCls, Modal, ModalActions } from "../_lib/ui";
+
+type Row = Omit<BillingInvoice, "items">;
 
 export default function PaymentCollectionPage() {
-  const [invoices, setInvoices] = useState<BillingInvoice[]>(mockInvoices);
+  const { user } = useAuth();
+  const { invoices, collect } = useBilling();
+  const [payingId, setPayingId] = useState<string | null>(null);
+  const [amount, setAmount] = useState("");
+  const [mode, setMode] = useState<PayMode>("Cash");
+  const [done, setDone] = useState<Receipt | null>(null);
 
-  const handleCollect = (id: string, name: string, due: number) => {
-    setInvoices((prev) =>
-      prev.map((inv) =>
-        inv.id === id
-          ? {
-              ...inv,
-              paidAmount: inv.totalAmount,
-              outstandingAmount: 0,
-              status: "Paid",
-            }
-          : inv
-      )
-    );
-    toast.success(`Payment of ${formatCurrency(due)} collected from ${name}! Receipt issued.`);
+  const paying = invoices.find((i) => i.id === payingId);
+  const rows: Row[] = [...invoices]
+    .sort((a, b) => b.outstandingAmount - a.outstandingAmount)
+    .map((inv) => {
+      const row: Partial<BillingInvoice> = { ...inv };
+      delete row.items;
+      return row as Row;
+    });
+
+  const open = (inv: Row) => {
+    setPayingId(inv.id);
+    setAmount(String(inv.outstandingAmount));
+    setMode("Cash");
   };
 
-  const columns: Column<BillingInvoice>[] = [
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paying) return;
+    const value = Number(amount);
+    if (!(value > 0)) return void toast.error("Enter an amount greater than zero.");
+    if (value > paying.outstandingAmount) {
+      return void toast.error(`Amount cannot exceed the outstanding ${formatCurrency(paying.outstandingAmount)}.`);
+    }
+    const receipt = collect(paying.id, value, mode);
+    if (!receipt) return void toast.error("Payment could not be recorded.");
+    setPayingId(null);
+    setDone(receipt);
+    toast.success(`${formatCurrency(value)} collected from ${receipt.patientName}.`);
+  };
+
+  const columns: Column<Row>[] = [
     {
       header: "Invoice No.",
       accessorKey: "billNumber",
-      cell: (inv) => <span className="font-mono font-bold text-blue-600">{inv.billNumber}</span>,
+      sortable: true,
+      cell: (i) => <span className="font-mono font-bold text-blue-600">{i.billNumber}</span>,
     },
     {
       header: "Patient",
       accessorKey: "patientName",
-      cell: (inv) => (
+      cell: (i) => (
         <div>
-          <p className="font-bold">{inv.patientName}</p>
-          <p className="text-[11px] text-slate-400 font-mono">{inv.uhid}</p>
+          <p className="font-bold">{i.patientName}</p>
+          <p className="text-[11px] text-slate-400 font-mono">{i.uhid}</p>
         </div>
       ),
     },
     {
       header: "Total Bill",
       accessorKey: "totalAmount",
-      cell: (inv) => <span className="font-mono font-semibold">{formatCurrency(inv.totalAmount)}</span>,
+      sortable: true,
+      cell: (i) => <span className="font-mono font-semibold">{formatCurrency(i.totalAmount)}</span>,
     },
     {
       header: "Outstanding Due",
       accessorKey: "outstandingAmount",
-      cell: (inv) => (
-        <span className="font-mono font-bold text-rose-600">
-          {formatCurrency(inv.outstandingAmount)}
-        </span>
-      ),
+      sortable: true,
+      cell: (i) => <span className="font-mono font-bold text-rose-600">{formatCurrency(i.outstandingAmount)}</span>,
     },
-    {
-      header: "Status",
-      accessorKey: "status",
-      cell: (inv) => <StatusBadge status={inv.status} />,
-    },
+    { header: "Status", accessorKey: "status", cell: (i) => <StatusBadge status={i.status} variant={statusVariant(i.status)} /> },
     {
       header: "Action",
-      cell: (inv) => (
-        <div>
-          {inv.outstandingAmount > 0 ? (
-            <button
-              onClick={() => handleCollect(inv.id, inv.patientName, inv.outstandingAmount)}
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center gap-1 shadow-2xs"
-            >
-              <IndianRupee className="w-3.5 h-3.5" /> Collect {formatCurrency(inv.outstandingAmount)}
+      cell: (i) => {
+        if (isCollectable(i as BillingInvoice)) {
+          return (
+            <button onClick={() => open(i)} className={btnSuccess}>
+              <IndianRupee className="w-3.5 h-3.5" /> Collect
             </button>
-          ) : (
-            <span className="text-emerald-600 font-bold text-xs flex items-center gap-1">
-              <CheckCircle className="w-3.5 h-3.5" /> Settled
-            </span>
-          )}
-        </div>
-      ),
+          );
+        }
+        return (
+          <span className="text-emerald-600 font-bold text-xs flex items-center gap-1">
+            <CheckCircle className="w-3.5 h-3.5" /> {i.status === "Paid" ? "Settled" : "Closed"}
+          </span>
+        );
+      },
     },
   ];
 
@@ -92,19 +108,71 @@ export default function PaymentCollectionPage() {
       <PageHeader
         breadcrumbs={[
           { label: "NuvertOS", href: "/dashboard" },
-          { label: "Billing", href: "/billing" },
+          { label: "Billing", href: canAccess(user.role, "/billing") ? "/billing" : undefined },
           { label: "Payments" },
         ]}
         title="Payment Collection & Cashier Settlement Console"
-        description="Receive counter payments via Cash, Dynamic BharatQR / UPI, EDC Card Terminal, or Net Banking."
+        description="Receive counter payments (full or part) by Cash, UPI, Card, Net Banking or TPA."
       />
 
       <DataTable
-        data={invoices}
+        data={rows}
         columns={columns}
-        searchPlaceholder="Search invoices by number or patient name..."
+        searchPlaceholder="Search by invoice number, patient or UHID..."
         searchFields={["billNumber", "patientName", "uhid"]}
+        filters={[
+          { key: "status", label: "Status", options: ["Pending", "Partially Paid", "Paid"].map((s) => ({ label: s, value: s })) },
+        ]}
+        exportFileName="nuvertos_dues"
       />
+
+      {paying && (
+        <Modal title={`Collect Payment - ${paying.billNumber}`} onClose={() => setPayingId(null)}>
+          <form onSubmit={submit} noValidate className="space-y-3">
+            <Details
+              rows={[
+                ["Patient", paying.patientName],
+                ["Bill Total", formatCurrency(paying.totalAmount)],
+                ["Already Paid", formatCurrency(paying.paidAmount)],
+                ["Outstanding", formatCurrency(paying.outstandingAmount)],
+              ]}
+            />
+            <Field label="Amount (₹)">
+              <input type="number" min={0} step="any" value={amount} onChange={(e) => setAmount(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Payment Mode">
+              <select value={mode} onChange={(e) => setMode(e.target.value as PayMode)} className={inputCls}>
+                {PAY_MODES.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </Field>
+            <ModalActions onCancel={() => setPayingId(null)} submitLabel="Record Payment" />
+          </form>
+        </Modal>
+      )}
+
+      {done && (
+        <Modal title="Payment Received" onClose={() => setDone(null)}>
+          <Details
+            rows={[
+              ["Receipt No.", done.receiptNo],
+              ["Patient", done.patientName],
+              ["Invoice", done.billNumber],
+              ["Mode", done.mode],
+              ["Amount", formatCurrency(done.amount)],
+            ]}
+          />
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setDone(null)} className={btnSecondary}>
+              Close
+            </button>
+            <button onClick={() => printReceipt(done)} className={btnPrimary}>
+              <Printer className="w-3.5 h-3.5" /> Print Receipt
+            </button>
+          </div>
+        </Modal>
+      )}
     </DashboardShell>
   );
 }

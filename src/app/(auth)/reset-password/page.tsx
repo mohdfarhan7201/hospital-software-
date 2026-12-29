@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -12,21 +12,24 @@ export default function ResetPasswordPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [submitted, setSubmitted] = useState(false);
 
+  useEffect(() => {
+    if (!submitted) return;
+    const timer = setTimeout(() => router.push("/login"), 4000);
+    return () => clearTimeout(timer);
+  }, [submitted, router]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (password !== confirmPassword) {
       toast.error("Passwords do not match");
       return;
     }
-    if (password.length < 8) {
-      toast.error("Password must be at least 8 characters");
+    if (password.length < 8 || !/[a-z]/i.test(password) || !/\d/.test(password)) {
+      toast.error("Password must be at least 8 characters with a letter and a number");
       return;
     }
     setSubmitted(true);
-    toast.success("Password reset successfully. You can now login.");
-    setTimeout(() => {
-      router.push("/login");
-    }, 2000);
+    toast.success("Password accepted.");
   };
 
   return (
@@ -46,19 +49,21 @@ export default function ResetPasswordPage() {
               <div className="w-12 h-12 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-6 h-6" />
               </div>
-              <h3 className="text-sm font-bold text-[var(--foreground)]">Password Changed</h3>
-              <p className="text-xs text-[var(--muted-foreground)]">Redirecting to login portal in 2 seconds...</p>
+              <h3 className="text-sm font-bold text-[var(--foreground)]">Password Accepted</h3>
+              <p className="text-xs text-[var(--muted-foreground)]">Demo accounts keep the demo password, so sign in with it as before. Returning to login...</p>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
               <div>
-                <label className="block font-semibold mb-1">New Password</label>
+                <label htmlFor="new-password" className="block font-semibold mb-1">New Password</label>
                 <div className="relative">
                   <Lock className="w-4 h-4 absolute left-3 top-2.5 text-[var(--muted-foreground)]" />
                   <input
+                    id="new-password"
                     type="password"
+                    autoComplete="new-password"
                     required
-                    placeholder="Minimum 8 characters"
+                    placeholder="Minimum 8 characters, letters and numbers"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full pl-9 pr-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] focus:outline-none focus:ring-1 focus:ring-[var(--primary)]"
@@ -67,11 +72,13 @@ export default function ResetPasswordPage() {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Confirm New Password</label>
+                <label htmlFor="confirm-password" className="block font-semibold mb-1">Confirm New Password</label>
                 <div className="relative">
                   <Lock className="w-4 h-4 absolute left-3 top-2.5 text-[var(--muted-foreground)]" />
                   <input
+                    id="confirm-password"
                     type="password"
+                    autoComplete="new-password"
                     required
                     placeholder="Re-enter new password"
                     value={confirmPassword}

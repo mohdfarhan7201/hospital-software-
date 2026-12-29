@@ -4,7 +4,9 @@ import React, { useState } from "react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { toast } from "sonner";
-import { FileCode, Plus, Save, Trash2, CheckCircle2 } from "lucide-react";
+import { newId, useStore } from "@/lib/store";
+import { FormModal, FormValues, btnSecondary, useAudit } from "../_ui";
+import { Plus, Save, Trash2 } from "lucide-react";
 
 interface PrescriptionTemplate {
   id: string;
@@ -57,13 +59,55 @@ const TEMPLATES: PrescriptionTemplate[] = [
 ];
 
 export default function PrescriptionTemplatesPage() {
-  const [templates, setTemplates] = useState<PrescriptionTemplate[]>(TEMPLATES);
+  const [stored, setStored] = useStore("rxTemplates", TEMPLATES);
+  const [draft, setDraft] = useState<PrescriptionTemplate | null>(null);
   const [selectedId, setSelectedId] = useState<string>("1");
+  const [modal, setModal] = useState<"template" | "medicine" | null>(null);
+  const audit = useAudit();
 
-  const activeTemplate = templates.find(t => t.id === selectedId) || templates[0];
+  const current = stored.find((t) => t.id === selectedId) ?? stored[0];
+  const activeTemplate = draft && draft.id === current?.id ? draft : current;
+  const patch = (changes: Partial<PrescriptionTemplate>) => setDraft({ ...activeTemplate, ...changes });
+  const dirty = activeTemplate !== current;
+
+  const select = (id: string) => {
+    if (dirty && !window.confirm("Discard unsaved changes to this protocol?")) return;
+    setDraft(null);
+    setSelectedId(id);
+  };
 
   const handleSave = () => {
-    toast.success(`Rx template "${activeTemplate.name}" updated successfully`);
+    if (!dirty) return void toast.info("No changes to save");
+    setStored((prev) => prev.map((t) => (t.id === activeTemplate.id ? activeTemplate : t)));
+    setDraft(null);
+    audit("RX_TEMPLATE_UPDATED", activeTemplate.name, "Prescription protocol saved");
+    toast.success(`Rx template "${activeTemplate.name}" saved`);
+  };
+
+  const handleDelete = () => {
+    if (!window.confirm(`Delete protocol "${activeTemplate.name}"?`)) return;
+    setStored((prev) => prev.filter((t) => t.id !== activeTemplate.id));
+    setDraft(null);
+    audit("RX_TEMPLATE_DELETED", activeTemplate.name, "Prescription protocol deleted", "WARNING");
+    toast.success("Protocol deleted");
+  };
+
+  const createTemplate = (v: FormValues) => {
+    if (stored.some((t) => t.name.toLowerCase() === v.name.toLowerCase())) return "A protocol with this name already exists";
+    const created: PrescriptionTemplate = {
+      id: newId("rxt"),
+      name: v.name,
+      specialty: v.specialty,
+      chiefComplaints: v.chiefComplaints,
+      diagnosis: v.diagnosis,
+      medicines: [],
+      instructions: v.instructions,
+    };
+    setStored((prev) => [...prev, created]);
+    setDraft(null);
+    setSelectedId(created.id);
+    audit("RX_TEMPLATE_CREATED", created.name, "Prescription protocol created");
+    toast.success("Protocol created. Add its medicines and save.");
   };
 
   return (
@@ -73,13 +117,14 @@ export default function PrescriptionTemplatesPage() {
         description="Preconfigured clinical disease protocols, standardized pharmacotherapy regimens, dosage instructions, and patient dietary guidelines"
         breadcrumbs={[
           { label: "Dashboard", href: "/dashboard" },
-          { label: "Settings", href: "/settings/hospital" },
+          { label: "Settings", href: "/settings" },
           { label: "Prescription Formats" },
         ]}
         actions={
           <div className="flex items-center gap-2">
             <button
-              onClick={() => toast.success("New Rx protocol modal opened")}
+              type="button"
+              onClick={() => setModal("template")}
               className="px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white hover:opacity-90 flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" /> Create Rx Protocol
@@ -94,12 +139,12 @@ export default function PrescriptionTemplatesPage() {
           <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground)] mb-2">
             Clinical Disease Protocols
           </h3>
-          {templates.map((tpl) => (
+          {stored.map((tpl) => (
             <button
               key={tpl.id}
-              onClick={() => setSelectedId(tpl.id)}
+              onClick={() => select(tpl.id)}
               className={`w-full text-left p-3.5 rounded-xl border transition-all ${
-                selectedId === tpl.id
+                activeTemplate?.id === tpl.id
                   ? "bg-[var(--card)] border-[var(--primary)] shadow-sm ring-1 ring-[var(--primary)]"
                   : "bg-[var(--card)] border-[var(--border)] hover:border-[var(--primary)] text-[var(--foreground)]"
               }`}
@@ -112,18 +157,26 @@ export default function PrescriptionTemplatesPage() {
         </div>
 
         {/* Template Detail Form */}
+        {!activeTemplate ? (
+          <div className="lg:col-span-2 p-10 text-center text-xs text-[var(--muted-foreground)]">No protocols yet. Create one to get started.</div>
+        ) : (
         <div className="lg:col-span-2 bg-[var(--card)] border border-[var(--border)] rounded-xl p-6 shadow-sm space-y-4 text-xs">
-          <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border)]">
             <div>
               <h3 className="text-base font-bold text-[var(--foreground)]">{activeTemplate.name}</h3>
               <p className="text-xs text-[var(--muted-foreground)]">{activeTemplate.specialty}</p>
             </div>
+            <div className="flex gap-2">
+            <button type="button" onClick={handleDelete} className={btnSecondary}>
+              <Trash2 className="w-3.5 h-3.5 text-rose-600" /> Delete
+            </button>
             <button
               onClick={handleSave}
               className="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-white font-semibold flex items-center gap-1.5"
             >
               <Save className="w-3.5 h-3.5" /> Save Changes
             </button>
+            </div>
           </div>
 
           <div>
@@ -131,7 +184,7 @@ export default function PrescriptionTemplatesPage() {
             <textarea
               rows={2}
               value={activeTemplate.chiefComplaints}
-              onChange={(e) => setTemplates(templates.map(t => t.id === selectedId ? { ...t, chiefComplaints: e.target.value } : t))}
+              onChange={(e) => patch({ chiefComplaints: e.target.value })}
               className="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] focus:outline-none"
             />
           </div>
@@ -141,7 +194,7 @@ export default function PrescriptionTemplatesPage() {
             <input
               type="text"
               value={activeTemplate.diagnosis}
-              onChange={(e) => setTemplates(templates.map(t => t.id === selectedId ? { ...t, diagnosis: e.target.value } : t))}
+              onChange={(e) => patch({ diagnosis: e.target.value })}
               className="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] font-medium focus:outline-none"
             />
           </div>
@@ -156,11 +209,17 @@ export default function PrescriptionTemplatesPage() {
                     <span className="font-bold text-[var(--foreground)]">{med.name}</span>
                     <span className="text-[var(--muted-foreground)] ml-2">• {med.dosage} • {med.freq}</span>
                   </div>
-                  <span className="font-mono font-medium px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">
-                    {med.duration}
+                  <span className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono font-medium px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">{med.duration}</span>
+                    <button type="button" aria-label={`Remove ${med.name}`} onClick={() => patch({ medicines: activeTemplate.medicines.filter((_, i) => i !== idx) })} className="p-1 text-rose-600">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </span>
                 </div>
               ))}
+              <button type="button" onClick={() => setModal("medicine")} className={btnSecondary}>
+                <Plus className="w-3.5 h-3.5" /> Add Medicine
+              </button>
             </div>
           </div>
 
@@ -169,12 +228,42 @@ export default function PrescriptionTemplatesPage() {
             <textarea
               rows={2}
               value={activeTemplate.instructions}
-              onChange={(e) => setTemplates(templates.map(t => t.id === selectedId ? { ...t, instructions: e.target.value } : t))}
+              onChange={(e) => patch({ instructions: e.target.value })}
               className="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] focus:outline-none"
             />
           </div>
         </div>
+        )}
       </div>
+
+      {modal === "template" && (
+        <FormModal
+          title="Create Rx Protocol"
+          fields={[
+            { name: "name", label: "Protocol Name", required: true, full: true },
+            { name: "specialty", label: "Specialty", required: true },
+            { name: "diagnosis", label: "Provisional Diagnosis", required: true },
+            { name: "chiefComplaints", label: "Chief Complaints", type: "textarea" },
+            { name: "instructions", label: "Dietary & Lifestyle Advice", type: "textarea" },
+          ]}
+          onSubmit={createTemplate}
+          onClose={() => setModal(null)}
+        />
+      )}
+      {modal === "medicine" && (
+        <FormModal
+          title="Add Medicine"
+          submitLabel="Add"
+          fields={[
+            { name: "name", label: "Medicine Name", required: true, full: true },
+            { name: "dosage", label: "Dosage", required: true, placeholder: "1 tab" },
+            { name: "freq", label: "Frequency", required: true, placeholder: "Twice daily (BD)" },
+            { name: "duration", label: "Duration", required: true, placeholder: "5 Days" },
+          ]}
+          onSubmit={(v) => patch({ medicines: [...activeTemplate.medicines, { name: v.name, dosage: v.dosage, freq: v.freq, duration: v.duration }] })}
+          onClose={() => setModal(null)}
+        />
+      )}
     </DashboardShell>
   );
 }

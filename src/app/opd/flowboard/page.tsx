@@ -4,104 +4,50 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
-import { StatusBadge } from "@/components/common/StatusBadge";
-import { mockPatients, mockDoctors } from "@/data/mockData";
-import {
-  Users,
-  Clock,
-  ArrowRight,
-  Activity,
-  CheckCircle,
-  Stethoscope,
-  Pill,
-  FlaskConical,
-  Plus,
-} from "lucide-react";
+import { useAppointments, usePatients } from "@/lib/collections";
+import { useStore } from "@/lib/store";
+import { Appointment } from "@/types";
+import { Clock, ArrowRight, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { useAccess, btnPrimary, btnSecondary, inputCls, cardCls } from "@/app/ipd/_shared";
 
-interface FlowPatient {
-  id: string;
-  name: string;
-  uhid: string;
-  token: string;
-  doctor: string;
-  stage: "Checked-In" | "Vitals Taken" | "In Consultation" | "Investigation" | "Completed";
-  waitMins: number;
+const stages = ["Checked-In", "Vitals Taken", "In Consultation", "Investigation", "Completed"] as const;
+type Stage = (typeof stages)[number];
+
+/** Finer-grained step than the appointment status records. */
+const stageSeed: Record<string, Stage> = { "apt-2": "Vitals Taken" };
+
+const statusFor: Record<Stage, Appointment["status"]> = {
+  "Checked-In": "Checked In",
+  "Vitals Taken": "Checked In",
+  "In Consultation": "In Consultation",
+  Investigation: "In Consultation",
+  Completed: "Completed",
+};
+
+function stageOf(a: Appointment, override?: Stage): Stage | null {
+  if (override && statusFor[override] === a.status) return override;
+  if (a.status === "Checked In") return "Checked-In";
+  if (a.status === "In Consultation") return "In Consultation";
+  if (a.status === "Completed") return "Completed";
+  return null;
 }
 
-const initialFlow: FlowPatient[] = [
-  {
-    id: "fp-1",
-    name: "Rajesh V. Sharma",
-    uhid: "NU-2026-401928",
-    token: "TK-101",
-    doctor: "Dr. Arvind Subramaniam",
-    stage: "In Consultation",
-    waitMins: 12,
-  },
-  {
-    id: "fp-2",
-    name: "Vikramaditya Patel",
-    uhid: "NU-2026-621874",
-    token: "TK-102",
-    doctor: "Dr. Sandeep Chawla",
-    stage: "Vitals Taken",
-    waitMins: 18,
-  },
-  {
-    id: "fp-3",
-    name: "Priya S. Iyer",
-    uhid: "NU-2026-789012",
-    token: "TK-103",
-    doctor: "Dr. Radhika Kulkarni",
-    stage: "Checked-In",
-    waitMins: 5,
-  },
-  {
-    id: "fp-4",
-    name: "Mohammed Irfan Siddiqui",
-    uhid: "NU-2026-890234",
-    token: "TK-104",
-    doctor: "Dr. Amitesh Mukherjee",
-    stage: "Investigation",
-    waitMins: 24,
-  },
-  {
-    id: "fp-5",
-    name: "Ananya S. Sen",
-    uhid: "NU-2026-512093",
-    token: "TK-105",
-    doctor: "Dr. Meenakshi Sundaram",
-    stage: "Completed",
-    waitMins: 45,
-  },
-];
-
 export default function OPDFlowboardPage() {
-  const [patients, setPatients] = useState<FlowPatient[]>(initialFlow);
+  const [appointments, setAppointments] = useAppointments();
+  const [patients] = usePatients();
+  const [stageMap, setStageMap] = useStore("opdStages", stageSeed);
+  const [doctor, setDoctor] = useState("ALL");
+  const { can, crumb } = useAccess();
 
-  const stages: FlowPatient["stage"][] = [
-    "Checked-In",
-    "Vitals Taken",
-    "In Consultation",
-    "Investigation",
-    "Completed",
-  ];
+  const doctors = Array.from(new Set(appointments.map((a) => a.doctorName)));
+  const visible = appointments.filter((a) => doctor === "ALL" || a.doctorName === doctor);
+  const expected = visible.filter((a) => a.status === "Confirmed");
 
-  const handleAdvance = (patientId: string, currentStage: FlowPatient["stage"]) => {
-    const nextStageMap: Record<FlowPatient["stage"], FlowPatient["stage"]> = {
-      "Checked-In": "Vitals Taken",
-      "Vitals Taken": "In Consultation",
-      "In Consultation": "Investigation",
-      Investigation: "Completed",
-      Completed: "Completed",
-    };
-
-    const next = nextStageMap[currentStage];
-    setPatients((prev) =>
-      prev.map((p) => (p.id === patientId ? { ...p, stage: next } : p))
-    );
-    toast.success(`Patient moved to ${next}`);
+  const moveTo = (a: Appointment, stage: Stage) => {
+    setStageMap((prev) => ({ ...prev, [a.id]: stage }));
+    setAppointments((prev) => prev.map((x) => (x.id === a.id ? { ...x, status: statusFor[stage] } : x)));
+    toast.success(`${a.patientName} moved to ${stage}`);
   };
 
   return (
@@ -109,104 +55,118 @@ export default function OPDFlowboardPage() {
       <PageHeader
         breadcrumbs={[
           { label: "NuvertOS", href: "/dashboard" },
-          { label: "Clinical Care", href: "/clinical" },
+          crumb("Clinical Care", "/clinical"),
           { label: "OPD Flowboard" },
         ]}
         title="Outpatient (OPD) Flowboard & Visual Kanban"
-        description="Real-time multi-stage patient tracking from arrival check-in to vitals, doctor consult, and pharmacy dispense."
+        description="Multi-stage patient tracking from arrival check-in to vitals, doctor consultation and completion."
       >
-        <Link
-          href="/queue"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200"
-        >
-          Queue Caller
-        </Link>
-        <Link
-          href="/patients/new"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white"
-        >
-          <Plus className="w-4 h-4" /> New Patient
-        </Link>
+        {can("/queue") && (
+          <Link href="/queue" className={btnSecondary}>
+            Queue Caller
+          </Link>
+        )}
+        {can("/patients/new") && (
+          <Link href="/patients/new" className={btnPrimary}>
+            <Plus className="w-4 h-4" /> New Patient
+          </Link>
+        )}
       </PageHeader>
 
-      {/* Kanban Columns */}
-      <div className="grid grid-cols-1 md:grid-cols-5 gap-4 overflow-x-auto min-h-[550px] pb-4">
-        {stages.map((stage) => {
-          const list = patients.filter((p) => p.stage === stage);
-          return (
-            <div
-              key={stage}
-              className="bg-slate-100/70 dark:bg-slate-900/50 rounded-xl p-3 border border-slate-200/80 dark:border-slate-800 flex flex-col justify-between"
-            >
-              <div>
-                {/* Stage Header */}
-                <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-200 dark:border-slate-800">
-                  <span className="font-bold text-xs text-slate-800 dark:text-slate-200">
-                    {stage}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white dark:bg-slate-800 text-blue-600 border border-slate-200 dark:border-slate-700">
-                    {list.length}
-                  </span>
-                </div>
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
+        <label htmlFor="flow-doctor" className="font-semibold text-slate-500">
+          Consultant:
+        </label>
+        <select id="flow-doctor" value={doctor} onChange={(e) => setDoctor(e.target.value)} className={`${inputCls} !w-auto`}>
+          <option value="ALL">All Consultants</option>
+          {doctors.map((d) => (
+            <option key={d}>{d}</option>
+          ))}
+        </select>
+      </div>
 
-                {/* Cards List */}
-                <div className="space-y-3">
-                  {list.map((item) => (
-                    <div
-                      key={item.id}
-                      className="bg-white dark:bg-slate-900 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 shadow-2xs hover:shadow-xs transition-all space-y-2"
-                    >
+      {expected.length > 0 && (
+        <div className={`${cardCls} p-4 mb-4 text-xs`}>
+          <h2 className="font-bold mb-2">Confirmed, awaiting arrival ({expected.length})</h2>
+          <div className="flex flex-wrap gap-2">
+            {expected.map((a) => (
+              <div key={a.id} className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2">
+                <span className="font-mono font-bold text-blue-600">{a.tokenNumber}</span>
+                <span className="font-semibold">{a.patientName}</span>
+                <span className="text-slate-400">{a.appointmentDate}</span>
+                <button type="button" onClick={() => moveTo(a, "Checked-In")} className={btnSecondary}>
+                  Check In
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 pb-4">
+        {stages.map((stage, index) => {
+          const list = visible.filter((a) => stageOf(a, stageMap[a.id]) === stage);
+          return (
+            <div key={stage} className="bg-slate-100/70 dark:bg-slate-900/50 rounded-xl p-3 border border-slate-200/80 dark:border-slate-800 min-w-0">
+              <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-200 dark:border-slate-800">
+                <span className="font-bold text-xs text-slate-800 dark:text-slate-200">{stage}</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white dark:bg-slate-800 text-blue-600 border border-slate-200 dark:border-slate-700">
+                  {list.length}
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                {list.map((a) => {
+                  const photo = patients.find((p) => p.uhid === a.uhid)?.photoUrl;
+                  return (
+                    <div key={a.id} className="bg-white dark:bg-slate-900 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 shadow-2xs space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="font-mono font-bold text-xs text-blue-600">
-                          {item.token}
-                        </span>
+                        <span className="font-mono font-bold text-xs text-blue-600">{a.tokenNumber}</span>
                         <span className="text-[10px] text-slate-400 flex items-center gap-1">
-                          <Clock className="w-3 h-3" /> {item.waitMins}m
+                          <Clock className="w-3 h-3" /> {a.queueWaitingMins ?? 0}m
                         </span>
                       </div>
 
                       <div className="flex items-center gap-2.5">
-                        <img
-                          src={
-                            mockPatients.find((p) => p.uhid === item.uhid)?.photoUrl ||
-                            "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80"
-                          }
-                          alt={item.name}
-                          className="w-7 h-7 rounded-full object-cover ring-1 ring-[var(--primary)]/20 shrink-0"
-                        />
+                        {photo ? (
+                          <img src={photo} alt={a.patientName} className="w-7 h-7 rounded-full object-cover shrink-0" />
+                        ) : (
+                          <span className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 text-[11px] font-bold flex items-center justify-center shrink-0">
+                            {a.patientName.charAt(0)}
+                          </span>
+                        )}
                         <div className="min-w-0">
-                          <Link
-                            href={`/patients/${item.uhid}`}
-                            className="font-bold text-xs text-[var(--foreground)] hover:text-[var(--primary)] truncate block"
-                          >
-                            {item.name}
+                          <Link href={`/patients/${a.uhid}`} className="font-bold text-xs hover:text-[var(--primary)] truncate block">
+                            {a.patientName}
                           </Link>
-                          <p className="text-[10px] text-[var(--muted-foreground)] font-mono">{item.uhid}</p>
+                          <p className="text-[10px] text-[var(--muted-foreground)] font-mono">{a.uhid}</p>
                         </div>
                       </div>
 
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500">
-                        <p className="truncate">{item.doctor}</p>
+                        <p className="truncate">{a.doctorName}</p>
+                        {can(`/clinical/${a.uhid}/${a.id}`) && (
+                          <Link href={`/clinical/${a.uhid}/${a.id}`} className="text-blue-600 font-semibold hover:underline">
+                            Open chart
+                          </Link>
+                        )}
                       </div>
 
                       {stage !== "Completed" && (
                         <button
-                          onClick={() => handleAdvance(item.id, item.stage)}
-                          className="w-full mt-2 py-1 text-[11px] font-semibold rounded bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950 text-blue-600 dark:text-blue-400 border border-slate-200 dark:border-slate-700 flex items-center justify-center gap-1 transition-colors"
+                          type="button"
+                          onClick={() => moveTo(a, stages[index + 1])}
+                          className="w-full mt-2 py-1 text-[11px] font-semibold rounded bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950 text-blue-600 dark:text-blue-400 border border-slate-200 dark:border-slate-700 flex items-center justify-center gap-1"
                         >
-                          Advance Next <ArrowRight className="w-3 h-3" />
+                          Move to {stages[index + 1]} <ArrowRight className="w-3 h-3" />
                         </button>
                       )}
                     </div>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
 
-              {list.length === 0 && (
-                <div className="text-center py-12 text-slate-400 text-xs italic">
-                  No patients in this stage
-                </div>
-              )}
+              {list.length === 0 && <div className="text-center py-8 text-slate-400 text-xs italic">No patients in this stage</div>}
             </div>
           );
         })}

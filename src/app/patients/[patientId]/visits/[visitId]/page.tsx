@@ -4,53 +4,72 @@ import React, { use } from "react";
 import Link from "next/link";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
-import { StatCard } from "@/components/common/StatCard";
-import { formatCurrency, formatDate } from "@/lib/utils";
-import { toast } from "sonner";
-import { 
-  Activity, 
-  Calendar, 
-  Clock, 
-  FileText, 
-  Pill, 
-  Stethoscope, 
-  User, 
-  Printer, 
-  ArrowLeft,
-  CheckCircle2,
-  AlertCircle
-} from "lucide-react";
+import { StatusBadge } from "@/components/common/StatusBadge";
+import { Avatar, NotFound, useCan } from "@/components/dashboard/shared";
+import { useAppointments, usePatients } from "@/lib/collections";
+import { formatDate } from "@/lib/utils";
+import { Activity, ArrowLeft, Pill, Printer, Stethoscope } from "lucide-react";
+
+const card = "bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 shadow-sm";
 
 export default function PatientVisitDetailPage({ params }: { params: Promise<{ patientId: string; visitId: string }> }) {
-  const resolvedParams = use(params);
-  const patientId = resolvedParams.patientId;
-  const visitId = resolvedParams.visitId;
+  const resolved = use(params);
+  const patientId = decodeURIComponent(resolved.patientId);
+  const visitId = decodeURIComponent(resolved.visitId);
+  const [patients] = usePatients();
+  const [appointments] = useAppointments();
+  const can = useCan();
 
-  const handlePrint = () => {
-    window.print();
-  };
+  const patient = patients.find((p) => p.uhid === patientId || p.id === patientId);
+  const appointment = appointments.find(
+    (a) => (a.id === visitId || a.tokenNumber === visitId) && a.uhid === patient?.uhid
+  );
+  const encounter = patient?.clinicalEncounterHistory?.find((e) => e.id === visitId);
+
+  if (!patient || (!appointment && !encounter)) {
+    return (
+      <DashboardShell>
+        <NotFound
+          title={patient ? "Visit not found" : "Patient not found"}
+          message={
+            patient
+              ? `${patient.fullName} has no visit with reference "${visitId}".`
+              : `No patient record exists for "${patientId}".`
+          }
+        />
+      </DashboardShell>
+    );
+  }
+
+  const date = appointment?.appointmentDate ?? encounter!.date;
+  const doctorName = appointment?.doctorName ?? encounter!.doctorName;
+  const department = appointment?.department ?? encounter!.department;
+  const reference = appointment?.tokenNumber ?? encounter!.title;
+  const vitals = patient.medicalSummary?.recentVitals;
+  const notes = (patient.clinicalNotesList ?? []).filter((n) => n.date === date);
+  const medicines = (patient.prescriptionsList ?? []).filter((r) => r.date === date).flatMap((r) => r.medicines);
 
   return (
     <DashboardShell>
       <PageHeader
-        title={`Outpatient Visit Encounter: ${visitId}`}
-        description={`Clinical episode consultation details for Patient ID: ${patientId}`}
+        title={`Visit Encounter: ${reference}`}
+        description={`Consultation details for ${patient.fullName} (${patient.uhid})`}
         breadcrumbs={[
           { label: "Dashboard", href: "/dashboard" },
-          { label: "Patients", href: "/patients" },
-          { label: patientId, href: `/patients/${patientId}` },
-          { label: `Visit ${visitId}` },
+          { label: "Patients", href: can("/patients") ? "/patients" : undefined },
+          { label: patient.uhid, href: `/patients/${patient.uhid}` },
+          { label: "Visit" },
         ]}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 print:hidden">
             <Link
-              href={`/patients/${patientId}`}
-              className="px-3 py-2 text-xs font-semibold rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--background)] flex items-center gap-1.5 transition-colors"
+              href={`/patients/${patient.uhid}`}
+              className="px-3 py-2 text-xs font-semibold rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--background)] flex items-center gap-1.5"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> Patient 360
             </Link>
             <button
-              onClick={handlePrint}
+              onClick={() => window.print()}
               className="px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white hover:opacity-90 flex items-center gap-1.5"
             >
               <Printer className="w-3.5 h-3.5" /> Print Summary
@@ -59,104 +78,100 @@ export default function PatientVisitDetailPage({ params }: { params: Promise<{ p
         }
       />
 
-      {/* Patient & Doctor Banner */}
-      <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 mb-6 shadow-sm">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold text-lg">
-              RS
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-[var(--foreground)]">Rajesh Kumar Sharma</h2>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-[var(--background)] border border-[var(--border)]">
-                  UHID: NU-2026-004812
-                </span>
-              </div>
-              <p className="text-xs text-[var(--muted-foreground)]">46 Y / Male • Blood Group: O+ • Mobile: +91 98765 43210</p>
-            </div>
+      <div className={`${card} mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4`}>
+        <div className="flex items-center gap-3">
+          <Avatar name={patient.fullName} src={patient.photoUrl} className="w-12 h-12 rounded-xl text-sm" />
+          <div>
+            <h2 className="text-base font-bold text-[var(--foreground)]">{patient.fullName}</h2>
+            <p className="text-xs text-[var(--muted-foreground)]">
+              {patient.age} Y / {patient.gender} • Blood Group: {patient.bloodGroup} • Mobile: {patient.mobile}
+            </p>
           </div>
-
-          <div className="flex items-center gap-4 text-xs">
-            <div>
-              <span className="text-[var(--muted-foreground)] block">Attending Consultant</span>
-              <span className="font-bold text-[var(--foreground)]">Dr. Arvind Swamy (Cardiology)</span>
-            </div>
-            <div className="border-l border-[var(--border)] pl-4">
-              <span className="text-[var(--muted-foreground)] block">Encounter Date</span>
-              <span className="font-medium text-[var(--foreground)]">15 Oct 2026, 10:30 AM</span>
-            </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 text-xs">
+          <div>
+            <span className="text-[var(--muted-foreground)] block">Attending Consultant</span>
+            <span className="font-bold text-[var(--foreground)]">
+              {doctorName} ({department})
+            </span>
           </div>
+          <div>
+            <span className="text-[var(--muted-foreground)] block">Encounter Date</span>
+            <span className="font-medium text-[var(--foreground)]">
+              {formatDate(date)}
+              {appointment ? `, ${appointment.timeSlot}` : ""}
+            </span>
+          </div>
+          {appointment && <StatusBadge status={appointment.status} />}
         </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-        {/* Vitals at Visit */}
-        <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 shadow-sm space-y-3">
+        <div className={`${card} space-y-3`}>
           <h3 className="text-sm font-bold text-[var(--foreground)] flex items-center gap-2">
-            <Activity className="w-4 h-4 text-[var(--primary)]" /> Triage Vitals at Check-in
+            <Activity className="w-4 h-4 text-[var(--primary)]" /> Latest Recorded Vitals
           </h3>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
-              <span className="text-[var(--muted-foreground)] block text-[10px]">Blood Pressure</span>
-              <span className="font-bold font-mono">128 / 82 mmHg</span>
+          {vitals ? (
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              {[
+                ["Blood Pressure", vitals.bloodPressure],
+                ["Heart Rate", `${vitals.pulseRate} bpm`],
+                ["Oxygen (SpO2)", `${vitals.spO2}%`],
+                ["Temperature", `${vitals.temperature} °F`],
+              ].map(([label, value]) => (
+                <div key={label} className="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+                  <span className="text-[var(--muted-foreground)] block text-[10px]">{label}</span>
+                  <span className="font-bold font-mono">{value}</span>
+                </div>
+              ))}
+              <p className="col-span-2 text-[10px] text-[var(--muted-foreground)]">Recorded {vitals.recordedAt}</p>
             </div>
-            <div className="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
-              <span className="text-[var(--muted-foreground)] block text-[10px]">Heart Rate (PR)</span>
-              <span className="font-bold font-mono">76 bpm</span>
-            </div>
-            <div className="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
-              <span className="text-[var(--muted-foreground)] block text-[10px]">Oxygen (SpO2)</span>
-              <span className="font-bold font-mono">98% Room Air</span>
-            </div>
-            <div className="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
-              <span className="text-[var(--muted-foreground)] block text-[10px]">Temperature</span>
-              <span className="font-bold font-mono">98.4 °F</span>
-            </div>
-          </div>
+          ) : (
+            <p className="text-xs text-[var(--muted-foreground)]">No vitals recorded yet.</p>
+          )}
         </div>
 
-        {/* Clinical Diagnosis */}
-        <div className="md:col-span-2 bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 shadow-sm space-y-3 text-xs">
+        <div className={`${card} md:col-span-2 space-y-3 text-xs`}>
           <h3 className="text-sm font-bold text-[var(--foreground)] flex items-center gap-2">
-            <Stethoscope className="w-4 h-4 text-emerald-600" /> Physician SOAP Notes & Diagnosis
+            <Stethoscope className="w-4 h-4 text-emerald-600" /> Clinical Notes & Diagnosis
           </h3>
           <div>
-            <span className="font-bold text-[var(--foreground)]">Subjective / Chief Complaint:</span>
-            <p className="text-[var(--muted-foreground)] mt-0.5">Mild exertional chest tightness for 4 days, aggravated after heavy meals. No radiating arm pain, no syncope or diaphoresis.</p>
+            <span className="font-bold text-[var(--foreground)]">{appointment ? "Chief Complaint:" : "Encounter Notes:"}</span>
+            <p className="text-[var(--muted-foreground)] mt-0.5">{appointment?.reason ?? encounter!.notes}</p>
           </div>
-          <div>
-            <span className="font-bold text-[var(--foreground)]">Assessment & Provisional ICD-10:</span>
-            <p className="text-[var(--foreground)] font-medium mt-0.5">Primary Essential Hypertension (ICD-10 I10) with atypical exertional angina (ICD-10 I20.9)</p>
-          </div>
+          {notes.map((n) => (
+            <div key={n.id}>
+              <span className="font-bold text-[var(--foreground)]">
+                Diagnosis (ICD-10 {n.icd10}): {n.diagnosis}
+              </span>
+              <p className="text-[var(--muted-foreground)] mt-0.5">{n.treatmentPlan}</p>
+            </div>
+          ))}
+          {notes.length === 0 && <p className="text-[var(--muted-foreground)]">No diagnosis recorded for this visit.</p>}
         </div>
       </div>
 
-      {/* Medications Prescribed */}
-      <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 mb-6 shadow-sm">
+      <div className={`${card} mb-6`}>
         <h3 className="text-sm font-bold text-[var(--foreground)] flex items-center gap-2 mb-3">
           <Pill className="w-4 h-4 text-amber-500" /> Medications Prescribed in this Visit
         </h3>
         <div className="space-y-2 text-xs">
-          <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)] flex items-center justify-between">
-            <div>
-              <span className="font-bold text-[var(--foreground)]">Tab Telma-H 40/12.5 (Telmisartan + Hydrochlorothiazide)</span>
-              <div className="text-[var(--muted-foreground)] text-[11px]">1 Tablet • Once daily morning after breakfast • 30 Days</div>
+          {medicines.length === 0 && (
+            <p className="text-[var(--muted-foreground)]">No medicines prescribed on this visit.</p>
+          )}
+          {medicines.map((m, i) => (
+            <div key={`${m.name}-${i}`} className="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)] flex items-center justify-between gap-3">
+              <div>
+                <span className="font-bold text-[var(--foreground)]">
+                  {m.name} ({m.genericName})
+                </span>
+                <div className="text-[var(--muted-foreground)] text-[11px]">
+                  {m.dosage} • {m.duration}
+                </div>
+              </div>
+              <StatusBadge status={m.status} />
             </div>
-            <span className="px-2 py-0.5 rounded text-[11px] bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400 font-semibold">
-              Dispensed
-            </span>
-          </div>
-
-          <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)] flex items-center justify-between">
-            <div>
-              <span className="font-bold text-[var(--foreground)]">Tab Sorbitrate 5mg (Isosorbide Dinitrate)</span>
-              <div className="text-[var(--muted-foreground)] text-[11px]">1 Tablet Sublingually • SOS when experiencing acute chest discomfort • 10 Days</div>
-            </div>
-            <span className="px-2 py-0.5 rounded text-[11px] bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400 font-semibold">
-              Dispensed
-            </span>
-          </div>
+          ))}
         </div>
       </div>
     </DashboardShell>

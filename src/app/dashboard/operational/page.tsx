@@ -9,22 +9,22 @@ import {
   BedDouble,
   Clock,
   Activity,
-  HeartPulse,
   UserCheck,
-  CheckCircle2,
-  AlertCircle,
 } from "lucide-react";
-import { mockBeds, mockDoctors } from "@/data/mockData";
+import { useBeds, useDoctors, useSurgeries } from "@/lib/collections";
 
 export default function OperationalDashboardPage() {
-  const wards = [
-    { name: "Coronary Intensive Care Unit (CCU)", total: 12, occupied: 11, status: "Critical High" },
-    { name: "High Dependency Unit (HDU)", total: 16, occupied: 14, status: "High" },
-    { name: "Male Medical Ward (Floor 2)", total: 32, occupied: 26, status: "Optimal" },
-    { name: "Female Surgical Ward (Floor 3)", total: 30, occupied: 22, status: "Optimal" },
-    { name: "Maternity & OBG Special Care", total: 20, occupied: 15, status: "Optimal" },
-    { name: "Pediatric Care Unit", total: 18, occupied: 9, status: "Low" },
-  ];
+  const [beds] = useBeds();
+  const [doctors] = useDoctors();
+  const [surgeries] = useSurgeries();
+
+  const wards = [...new Set(beds.map((b) => b.wardName))].map((name) => {
+    const list = beds.filter((b) => b.wardName === name);
+    return { name, total: list.length, occupied: list.filter((b) => b.status === "Occupied").length };
+  });
+  const occupied = beds.filter((b) => b.status === "Occupied").length;
+  const onDuty = doctors.filter((d) => d.status !== "On Leave").length;
+  const openSurgeries = surgeries.filter((s) => s.status !== "Completed");
 
   return (
     <DashboardShell>
@@ -35,43 +35,35 @@ export default function OperationalDashboardPage() {
           { label: "Operational Dashboard" },
         ]}
         title="Hospital Operational Intelligence"
-        description="Bed turn-around time, nursing shift distribution, and department throughput metrics."
+        description="Live bed capacity, consultant availability, and theatre workload."
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <StatCard
-          title="Avg Length of Stay (ALOS)"
-          value="3.8 Days"
-          subtext="Target: < 4.2 Days"
-          change="-0.4d"
-          isPositive={true}
+          title="Bed Occupancy"
+          value={`${beds.length ? Math.round((occupied / beds.length) * 100) : 0}%`}
+          subtext={`${occupied} of ${beds.length} beds occupied`}
           icon={Clock}
           iconColor="blue"
         />
         <StatCard
-          title="Bed Turnaround Time"
-          value="48 Mins"
-          subtext="Discharge to sanitized ready"
-          change="-12 min"
-          isPositive={true}
+          title="Available Beds"
+          value={beds.filter((b) => b.status === "Available").length}
+          subtext={`${beds.filter((b) => b.status === "Cleaning").length} cleaning, ${beds.filter((b) => b.status === "Maintenance").length} maintenance`}
           icon={BedDouble}
           iconColor="emerald"
         />
         <StatCard
-          title="Nurse-to-Patient Ratio"
-          value="1 : 4"
-          subtext="ICU Standard: 1:1 maintained"
-          change="Compliant"
-          isPositive={true}
+          title="Consultants On Duty"
+          value={onDuty}
+          subtext={`${doctors.length - onDuty} on leave`}
           icon={UserCheck}
           iconColor="purple"
         />
         <StatCard
-          title="OT Turnaround Interval"
-          value="24 Mins"
-          subtext="Between scheduled surgeries"
-          change="-5 min"
-          isPositive={true}
+          title="Open Surgeries"
+          value={openSurgeries.length}
+          subtext={`${surgeries.filter((s) => s.status === "In Progress").length} in progress now`}
           icon={Activity}
           iconColor="amber"
         />
@@ -116,7 +108,7 @@ export default function OperationalDashboardPage() {
             On-Duty Consultants & OPD Presence
           </h2>
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {mockDoctors.map((doc) => (
+            {doctors.map((doc) => (
               <div key={doc.id} className="py-3 flex items-center justify-between">
                 <div>
                   <p className="text-xs font-bold text-slate-900 dark:text-slate-100">

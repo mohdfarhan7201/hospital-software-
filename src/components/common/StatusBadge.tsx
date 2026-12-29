@@ -26,44 +26,24 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
   let autoVariant: BadgeVariant = variant || "neutral";
   if (!variant) {
     const s = status.toLowerCase();
-    if (
-      s.includes("active") ||
-      s.includes("paid") ||
-      s.includes("available") ||
-      s.includes("completed") ||
-      s.includes("approved") ||
-      s.includes("settled") ||
-      s.includes("normal")
-    ) {
-      autoVariant = "success";
+    const has = (...words: string[]) => words.some((w) => s.includes(w));
+    // Order matters: "inactive", "unpaid", "unconfirmed" and "partially paid"
+    // contain positive words, so negative and pending states are matched first.
+    if (has("inactive", "disabled", "discontinued", "closed", "draft")) {
+      autoVariant = "neutral";
     } else if (
-      s.includes("in consultation") ||
-      s.includes("pending") ||
-      s.includes("low") ||
-      s.includes("unconfirmed") ||
-      s.includes("partially") ||
-      s.includes("warning")
-    ) {
-      autoVariant = "warning";
-    } else if (
-      s.includes("emergency") ||
-      s.includes("cancelled") ||
-      s.includes("critical") ||
-      s.includes("expired") ||
-      s.includes("out of stock") ||
-      s.includes("rejected") ||
-      s.includes("urgent")
+      has("unpaid", "overdue", "emergency", "cancelled", "critical", "expired", "out of stock", "rejected", "urgent")
     ) {
       autoVariant = "danger";
     } else if (
-      s.includes("admitted") ||
-      s.includes("confirmed") ||
-      s.includes("checked in") ||
-      s.includes("processing") ||
-      s.includes("in progress")
+      has("in consultation", "pending", "low", "unconfirmed", "partially", "warning", "unavailable", "not ")
     ) {
+      autoVariant = "warning";
+    } else if (has("active", "paid", "available", "completed", "approved", "settled", "normal")) {
+      autoVariant = "success";
+    } else if (has("admitted", "confirmed", "checked in", "processing", "in progress")) {
       autoVariant = "info";
-    } else if (s.includes("occupied") || s.includes("reserved") || s.includes("scheduled")) {
+    } else if (has("occupied", "reserved", "scheduled")) {
       autoVariant = "purple";
     }
   }

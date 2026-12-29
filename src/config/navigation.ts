@@ -12,19 +12,6 @@ import {
   BarChart3,
   UserCheck,
   Settings,
-  Calendar,
-  Clock,
-  FileText,
-  Activity,
-  HeartPulse,
-  Syringe,
-  Building2,
-  FileCheck2,
-  Percent,
-  Warehouse,
-  ClipboardList,
-  Sparkles,
-  DollarSign,
   LucideIcon,
 } from "lucide-react";
 import { UserRole } from "@/types";
@@ -98,7 +85,7 @@ export const navigationConfig: NavGroup[] = [
       {
         title: "Patient Management",
         href: "/patients",
-        roles: ["Super Admin", "Hospital Admin", "Receptionist"],
+        roles: ["Super Admin", "Hospital Admin", "Receptionist", "Doctor", "Nurse"],
       },
       {
         title: "Register Patient",
@@ -242,6 +229,7 @@ export const navigationConfig: NavGroup[] = [
       "Nurse",
       "Doctor",
       "Receptionist",
+      "Accountant",
     ],
     items: [
       {
@@ -287,7 +275,7 @@ export const navigationConfig: NavGroup[] = [
       {
         title: "Discharge Approvals",
         href: "/discharge/approvals",
-        roles: ["Super Admin", "Hospital Admin", "Nurse", "Doctor"],
+        roles: ["Super Admin", "Hospital Admin", "Nurse", "Doctor", "Accountant"],
       },
     ],
   },
@@ -793,4 +781,48 @@ export function getNavigationForRole(role: UserRole): NavGroup[] {
       };
     })
     .filter(Boolean) as NavGroup[];
+}
+
+/** Pages that are reachable by link but not listed in the sidebar. */
+const extraRoutes: { pattern: RegExp; roles: UserRole[] }[] = [
+  { pattern: /^\/settings$/, roles: ["Super Admin", "Hospital Admin"] },
+  { pattern: /^\/settings\/notifications$/, roles: ["Super Admin", "Hospital Admin"] },
+  {
+    pattern: /^\/clinical\/[^/]+\/[^/]+$/,
+    roles: ["Super Admin", "Hospital Admin", "Doctor", "Nurse"],
+  },
+  {
+    // Patient 360 and its visit pages
+    pattern: /^\/patients\/(?!new$)[^/]+(\/visits\/[^/]+)?$/,
+    roles: [
+      "Super Admin",
+      "Hospital Admin",
+      "Doctor",
+      "Receptionist",
+      "Nurse",
+      "Accountant",
+      "Pharmacist",
+      "Lab Technician",
+    ],
+  },
+];
+
+/** Roles allowed to open a path, or null when the path has no restriction. */
+export function getAllowedRoles(pathname: string): UserRole[] | null {
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+
+  const extra = extraRoutes.find((r) => r.pattern.test(path));
+  if (extra) return extra.roles;
+
+  for (const group of navigationConfig) {
+    const item = group.items.find((i) => i.href === path);
+    if (item) return item.roles ?? group.roles ?? null;
+  }
+  return null;
+}
+
+export function canAccess(role: UserRole, href: string): boolean {
+  if (role === "Super Admin") return true;
+  const allowed = getAllowedRoles(href.split(/[?#]/)[0]);
+  return allowed === null || allowed.includes(role);
 }

@@ -1,70 +1,84 @@
 "use client";
 
 import React, { useState } from "react";
-import { DashboardShell } from "@/components/layout/DashboardShell";
-import { PageHeader } from "@/components/common/PageHeader";
-import { DataTable } from "@/components/common/DataTable";
-import { StatCard } from "@/components/common/StatCard";
-import { exportToCSV, formatCurrency } from "@/lib/utils";
-import { toast } from "sonner";
-import { Percent, Receipt, FileText, Download, Building } from "lucide-react";
+import { Receipt, Percent, FileText, Building } from "lucide-react";
+import { useInvoices } from "@/lib/collections";
+import { formatCurrency, formatDate } from "@/lib/utils";
+import { ALL_DATES, ReportPage, inRange, sum } from "../_ui";
 
-const GST_ITEMS = [
-  { id: "1", invoiceNo: "INV-2026-1045", hsnCode: "3004", description: "Anti-infective Medicines (Tab Augmentin 625)", taxableValue: 14200, gstRate: "12%", cgst: 852, sgst: 852, igst: 0, totalTax: 1704 },
-  { id: "2", invoiceNo: "INV-2026-1046", hsnCode: "9018", description: "Disposable Surgical Syringes & Cannulas", taxableValue: 5600, gstRate: "12%", cgst: 336, sgst: 336, igst: 0, totalTax: 672 },
-  { id: "3", invoiceNo: "INV-2026-1047", hsnCode: "3002", description: "Vaccines & Immunologicals (Hepatitis-B)", taxableValue: 8400, gstRate: "5%", cgst: 210, sgst: 210, igst: 0, totalTax: 420 },
-  { id: "4", invoiceNo: "INV-2026-1048", hsnCode: "3822", description: "Pathology Diagnostic Reagent Kits", taxableValue: 22000, gstRate: "12%", cgst: 1320, sgst: 1320, igst: 0, totalTax: 2640 },
-  { id: "5", invoiceNo: "INV-2026-1049", hsnCode: "9993", description: "Clinical Healthcare Consulting (Exempted)", taxableValue: 45000, gstRate: "0% (Exempt)", cgst: 0, sgst: 0, igst: 0, totalTax: 0 },
-];
+const round = (n: number) => Math.round(n * 100) / 100;
 
 export default function GSTReportsPage() {
-  const [data, setData] = useState(GST_ITEMS);
-
-  const columns = [
-    { key: "invoiceNo", header: "Tax Invoice No", render: (r: any) => <span className="font-mono font-bold text-[var(--primary)]">{r.invoiceNo}</span> },
-    { key: "hsnCode", header: "HSN / SAC", render: (r: any) => <span className="font-mono text-xs">{r.hsnCode}</span> },
-    { key: "description", header: "Goods / Service Description", render: (r: any) => <span className="font-medium text-[var(--foreground)]">{r.description}</span> },
-    { key: "taxableValue", header: "Taxable Value", render: (r: any) => <span className="font-mono">{formatCurrency(r.taxableValue)}</span> },
-    { key: "gstRate", header: "GST Slab", render: (r: any) => <span className="px-2 py-0.5 rounded text-xs font-bold bg-slate-100 dark:bg-slate-800">{r.gstRate}</span> },
-    { key: "cgst", header: "CGST", render: (r: any) => <span className="font-mono text-xs">{formatCurrency(r.cgst)}</span> },
-    { key: "sgst", header: "SGST", render: (r: any) => <span className="font-mono text-xs">{formatCurrency(r.sgst)}</span> },
-    { key: "totalTax", header: "Total Tax Liability", render: (r: any) => <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">{formatCurrency(r.totalTax)}</span> },
-  ];
+  const [invoices] = useInvoices();
+  const [range, setRange] = useState(ALL_DATES);
+  // Line totals include tax.
+  const rows = invoices
+    .filter((i) => inRange(i.billingDate, range))
+    .flatMap((invoice) =>
+      invoice.items.map((item, index) => {
+        const rate = item.taxPercent ?? 0;
+        const taxable = round(item.total / (1 + rate / 100));
+        const tax = round(item.total - taxable);
+        return {
+          id: `${invoice.id}-${index}`,
+          invoiceNo: invoice.billNumber,
+          date: invoice.billingDate,
+          description: item.description,
+          category: item.category,
+          rate,
+          taxable,
+          cgst: round(tax / 2),
+          sgst: round(tax - round(tax / 2)),
+          total: item.total,
+        };
+      })
+    );
+  const taxableRows = rows.filter((r) => r.rate > 0);
+  const tax = sum(rows, (r) => r.cgst + r.sgst);
+  const money = (n: number) => <span className="font-mono">{formatCurrency(n)}</span>;
 
   return (
-    <DashboardShell>
-      <PageHeader
-        title="GST & Indirect Tax Compliance (GSTR-1 / GSTR-3B)"
-        description="Reconciliation of GST collected on pharmacy consumables, diagnostic reagents, and exempt clinical healthcare services with HSN/SAC codes"
-        breadcrumbs={[
-          { label: "Dashboard", href: "/dashboard" },
-          { label: "Reports", href: "/reports" },
-          { label: "GST Reports" },
-        ]}
-        actions={
-          <button
-            onClick={() => {
-              exportToCSV(data, "gst-reconciliation-report.csv");
-              toast.success("GST filing schedule downloaded");
-            }}
-            className="px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white hover:opacity-90 flex items-center gap-1.5"
-          >
-            <Download className="w-3.5 h-3.5" /> Export GSTR Format
-          </button>
-        }
-      />
-
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-6">
-        <StatCard title="Total Taxable Turnover" value="₹5,82,400" subtitle="Taxable pharmacy & supplies" icon={Receipt} />
-        <StatCard title="Output Tax Collected" value="₹54,320" subtitle="CGST (₹27,160) + SGST (₹27,160)" icon={Percent} />
-        <StatCard title="Input Tax Credit (ITC)" value="₹38,200" subtitle="From wholesale supplier bills" icon={FileText} />
-        <StatCard title="Net GST Payable" value="₹16,120" subtitle="Due on 20th of next month" icon={Building} />
-      </div>
-
-      <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 shadow-sm">
-        <h3 className="text-sm font-bold text-[var(--foreground)] mb-3">Itemized Tax Invoice Registry</h3>
-        <DataTable columns={columns} data={data} searchKey="invoiceNo" searchPlaceholder="Search invoice, HSN or item..." />
-      </div>
-    </DashboardShell>
+    <ReportPage
+      title="GST Summary Report"
+      description="Output tax from invoice lines, split equally into CGST and SGST"
+      crumb="GST Reports"
+      filename="gst-summary"
+      range={range}
+      onRange={setRange}
+      stats={[
+        { title: "Taxable Turnover", value: formatCurrency(sum(taxableRows, (r) => r.taxable)), subtitle: `${taxableRows.length} taxable lines`, icon: Receipt },
+        { title: "Exempt Turnover", value: formatCurrency(sum(rows.filter((r) => r.rate === 0), (r) => r.total)), subtitle: "0% healthcare services", icon: FileText },
+        { title: "Output GST", value: formatCurrency(tax), icon: Percent },
+        { title: "CGST / SGST", value: `${formatCurrency(sum(rows, (r) => r.cgst))} / ${formatCurrency(sum(rows, (r) => r.sgst))}`, icon: Building },
+      ]}
+      chart={{
+        title: "Tax by GST Slab",
+        xKey: "slab",
+        money: true,
+        data: Array.from(new Set(rows.map((r) => r.rate)))
+          .sort((a, b) => a - b)
+          .map((rate) => {
+            const slab = rows.filter((r) => r.rate === rate);
+            return { slab: `${rate}%`, taxable: sum(slab, (r) => r.taxable), tax: sum(slab, (r) => r.cgst + r.sgst) };
+          }),
+        bars: [
+          { key: "taxable", name: "Taxable value", color: "#7c3aed" },
+          { key: "tax", name: "Tax", color: "#16a34a" },
+        ],
+      }}
+      tableTitle="Invoice Line Register"
+      searchFields={["invoiceNo", "description", "category"]}
+      rows={rows}
+      columns={[
+        { key: "invoiceNo", header: "Invoice", render: (r) => <span className="font-mono font-bold text-[var(--primary)]">{r.invoiceNo}</span> },
+        { key: "date", header: "Date", sortable: true, render: (r) => formatDate(r.date) },
+        { key: "description", header: "Description" },
+        { key: "rate", header: "Slab", sortable: true, render: (r) => `${r.rate}%` },
+        { key: "taxable", header: "Taxable", sortable: true, render: (r) => money(r.taxable) },
+        { key: "cgst", header: "CGST", render: (r) => money(r.cgst) },
+        { key: "sgst", header: "SGST", render: (r) => money(r.sgst) },
+        { key: "total", header: "Line Total", sortable: true, render: (r) => money(r.total) },
+      ]}
+    />
   );
 }

@@ -4,7 +4,9 @@ import React, { useState } from "react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { toast } from "sonner";
-import { Printer, FileText, CheckCircle2, Eye, Save } from "lucide-react";
+import { PrintStyles, btnSecondary, inputCls, useAudit, useDraft } from "../_ui";
+import { useHospitalProfile } from "../_data";
+import { Printer, Save } from "lucide-react";
 
 interface PrintTemplate {
   id: string;
@@ -26,13 +28,20 @@ const TEMPLATES: PrintTemplate[] = [
 ];
 
 export default function PrintTemplatesPage() {
-  const [templates, setTemplates] = useState<PrintTemplate[]>(TEMPLATES);
+  const { value: templates, change: setTemplates, save, discard, dirty } = useDraft("printTemplates", TEMPLATES);
+  const [profile] = useHospitalProfile();
+  const audit = useAudit();
   const [selectedId, setSelectedId] = useState<string>("1");
 
-  const activeTemplate = templates.find(t => t.id === selectedId) || templates[0];
+  const activeTemplate = templates.find((t) => t.id === selectedId) || templates[0];
+  const patch = (changes: Partial<PrintTemplate>) =>
+    setTemplates(templates.map((t) => (t.id === activeTemplate.id ? { ...t, ...changes } : t)));
 
   const handleSave = () => {
-    toast.success(`Print template "${activeTemplate.name}" configuration saved`);
+    if (!dirty) return void toast.info("No changes to save");
+    save();
+    audit("PRINT_TEMPLATE_UPDATED", activeTemplate.name, "Print template saved");
+    toast.success(`Print template "${activeTemplate.name}" saved`);
   };
 
   return (
@@ -42,16 +51,23 @@ export default function PrintTemplatesPage() {
         description="Configure hospital letterheads, digital doctor signatures, NABH accreditation logos, QR verification, and statutory disclaimers"
         breadcrumbs={[
           { label: "Dashboard", href: "/dashboard" },
-          { label: "Settings", href: "/settings/hospital" },
+          { label: "Settings", href: "/settings" },
           { label: "Print Templates" },
         ]}
         actions={
-          <button
-            onClick={handleSave}
-            className="px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white hover:opacity-90 flex items-center gap-1.5"
-          >
-            <Save className="w-3.5 h-3.5" /> Save Template
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {dirty && (
+              <button type="button" onClick={discard} className={btnSecondary}>
+                Discard
+              </button>
+            )}
+            <button type="button" onClick={() => window.print()} className={btnSecondary}>
+              <Printer className="w-3.5 h-3.5" /> Print Preview
+            </button>
+            <button type="button" onClick={handleSave} className="px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white hover:opacity-90 flex items-center gap-1.5">
+              <Save className="w-3.5 h-3.5" /> Save Template
+            </button>
+          </div>
         }
       />
 
@@ -94,7 +110,7 @@ export default function PrintTemplatesPage() {
               <input
                 type="checkbox"
                 checked={activeTemplate.hasHospitalHeader}
-                onChange={(e) => setTemplates(templates.map(t => t.id === selectedId ? { ...t, hasHospitalHeader: e.target.checked } : t))}
+                onChange={(e) => patch({ hasHospitalHeader: e.target.checked })}
                 className="rounded text-[var(--primary)] focus:ring-[var(--primary)]"
               />
               <span className="font-semibold">Include Official Hospital Header & Logo</span>
@@ -104,7 +120,7 @@ export default function PrintTemplatesPage() {
               <input
                 type="checkbox"
                 checked={activeTemplate.hasQrCode}
-                onChange={(e) => setTemplates(templates.map(t => t.id === selectedId ? { ...t, hasQrCode: e.target.checked } : t))}
+                onChange={(e) => patch({ hasQrCode: e.target.checked })}
                 className="rounded text-[var(--primary)] focus:ring-[var(--primary)]"
               />
               <span className="font-semibold">Include ABDM / UHID Verification QR Code</span>
@@ -114,21 +130,40 @@ export default function PrintTemplatesPage() {
               <input
                 type="checkbox"
                 checked={activeTemplate.hasWatermark}
-                onChange={(e) => setTemplates(templates.map(t => t.id === selectedId ? { ...t, hasWatermark: e.target.checked } : t))}
+                onChange={(e) => patch({ hasWatermark: e.target.checked })}
                 className="rounded text-[var(--primary)] focus:ring-[var(--primary)]"
               />
               <span className="font-semibold">Include Security Watermark</span>
             </label>
           </div>
 
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 text-xs">
+            <label>
+              <span className="block font-semibold mb-1">Paper Size</span>
+              <select className={inputCls} value={activeTemplate.paperSize} onChange={(e) => patch({ paperSize: e.target.value })}>
+                {["A4 Portrait", "A4 Landscape", "A5 Portrait", "Thermal Roll (100x25mm)"].map((o) => (
+                  <option key={o}>{o}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span className="block font-semibold mb-1">Footer Disclaimer</span>
+              <textarea className={inputCls} rows={2} value={activeTemplate.disclaimer} onChange={(e) => patch({ disclaimer: e.target.value })} />
+            </label>
+          </div>
+
           {/* Simulated Paper Preview */}
-          <div className="p-6 rounded-lg border border-dashed border-[var(--border)] bg-[var(--background)] text-xs font-mono relative">
+          <PrintStyles />
+          <div className="print-area p-6 rounded-lg border border-dashed border-[var(--border)] bg-[var(--background)] text-xs font-mono relative overflow-hidden">
+            {activeTemplate.hasWatermark && (
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-4xl font-bold opacity-10 -rotate-30">CONFIDENTIAL</div>
+            )}
             <div className="text-center pb-4 mb-4 border-b border-[var(--border)]">
               {activeTemplate.hasHospitalHeader && (
                 <>
-                  <div className="font-bold text-sm tracking-wide">NUVERTOS MEMORIAL HOSPITAL & RESEARCH CENTRE</div>
-                  <div className="text-[10px] text-[var(--muted-foreground)]">Sector 62, Institutional Area, New Delhi - 110075 • Tel: +91 11 4820 0000</div>
-                  <div className="text-[10px] text-[var(--muted-foreground)]">NABH Accredited Tertiary Care Hospital • Reg: DEL-HOSP-2024-9042</div>
+                  <div className="font-bold text-sm tracking-wide uppercase">{profile.name}</div>
+                  <div className="text-[10px] text-[var(--muted-foreground)]">{profile.addressLine1}, {profile.city} - {profile.pincode} • Tel: {profile.phone}</div>
+                  <div className="text-[10px] text-[var(--muted-foreground)]">NABH: {profile.nabhStatus} • Reg: {profile.registrationNo}</div>
                 </>
               )}
             </div>
@@ -137,17 +172,15 @@ export default function PrintTemplatesPage() {
               [ Dynamic Document Body: {activeTemplate.documentType} Data Grid & Clinical Records ]
             </div>
 
-            {activeTemplate.hasQrCode && (
-              <div className="flex justify-between items-end pt-4 border-t border-[var(--border)] text-[10px]">
-                <div>
-                  <div className="font-bold">Authorized Signatory / Medical Superintendent</div>
-                  <div className="text-[var(--muted-foreground)]">Verified Digital Cryptographic Signature</div>
-                </div>
-                <div className="p-2 bg-white text-black font-sans font-bold text-[9px] border rounded">
-                  [ QR VERIFIED ]
-                </div>
+            <div className="flex justify-between items-end gap-3 pt-4 border-t border-[var(--border)] text-[10px]">
+              <div>
+                <div className="font-bold">Authorized Signatory / Medical Superintendent</div>
+                {activeTemplate.disclaimer && <div className="text-[var(--muted-foreground)]">{activeTemplate.disclaimer}</div>}
               </div>
-            )}
+              {activeTemplate.hasQrCode && (
+                <div className="p-2 bg-white text-black font-sans font-bold text-[9px] border rounded shrink-0">[ QR CODE ]</div>
+              )}
+            </div>
           </div>
         </div>
       </div>

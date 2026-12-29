@@ -1,99 +1,175 @@
 "use client";
 
 import React, { useState } from "react";
+import { Clock, CheckCircle2, AlertTriangle, Fingerprint, Download } from "lucide-react";
+import { toast } from "sonner";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
-import { DataTable } from "@/components/common/DataTable";
+import { DataTable, Column } from "@/components/common/DataTable";
 import { StatCard } from "@/components/common/StatCard";
+import { StatusBadge } from "@/components/common/StatusBadge";
+import { todayISO, useStore } from "@/lib/store";
 import { exportToCSV } from "@/lib/utils";
-import { toast } from "sonner";
-import { Clock, CheckCircle2, AlertTriangle, Fingerprint, Calendar, Download } from "lucide-react";
+import { btnPrimary, btnSecondary, inputCls } from "../../settings/_ui";
+import { useAllStaff, useLeaves } from "../_data";
 
-interface AttendanceRecord {
+interface Punch {
+  checkIn?: string;
+  checkOut?: string;
+  absent?: boolean;
+}
+
+type Register = Record<string, Record<string, Punch>>;
+
+// A few punches for today so the register opens with data.
+const REGISTER_SEED: Register = {
+  [todayISO()]: {
+    "DOC-1": { checkIn: "08:54" },
+    "NUR-201": { checkIn: "06:50" },
+    "NUR-202": { checkIn: "07:24" },
+    "EMP-1001": { checkIn: "08:55" },
+    "EMP-1004": { checkIn: "07:02" },
+  },
+};
+
+const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const nowTime = () => new Date().toTimeString().slice(0, 5);
+
+interface Row {
   id: string;
   empId: string;
   name: string;
   department: string;
-  date: string;
+  shift: string;
   checkIn: string;
   checkOut: string;
   workHours: string;
-  biometricTerminal: string;
-  status: "Present" | "Late In" | "Half Day" | "Absent";
+  status: "Present" | "Late In" | "Absent" | "On Leave" | "Not Marked";
 }
 
-const ATTENDANCE_LOGS: AttendanceRecord[] = [
-  { id: "1", empId: "EMP-1001", name: "Dr. Arvind Swamy", department: "Cardiology", date: "2026-10-15", checkIn: "07:54 AM", checkOut: "04:15 PM", workHours: "8h 21m", biometricTerminal: "Terminal 01 - OPD Gate", status: "Present" },
-  { id: "2", empId: "EMP-1002", name: "Dr. Sneha Roy", department: "Pediatrics", date: "2026-10-15", checkIn: "08:14 AM", checkOut: "04:02 PM", workHours: "7h 48m", biometricTerminal: "Terminal 01 - OPD Gate", status: "Late In" },
-  { id: "3", empId: "EMP-1003", name: "Nurse Priya Thomas", department: "ICU / CCU", date: "2026-10-15", checkIn: "06:50 AM", checkOut: "03:35 PM", workHours: "8h 45m", biometricTerminal: "Terminal 03 - ICU Wing", status: "Present" },
-  { id: "4", empId: "EMP-1004", name: "Sunil Narang", department: "Pharmacy", date: "2026-10-15", checkIn: "08:55 AM", checkOut: "06:10 PM", workHours: "9h 15m", biometricTerminal: "Terminal 02 - Admin Lobby", status: "Present" },
-  { id: "5", empId: "EMP-1005", name: "Ritu Sengupta", department: "Laboratory", date: "2026-10-15", checkIn: "—", checkOut: "—", workHours: "0h 00m", biometricTerminal: "None", status: "Absent" },
-  { id: "6", empId: "EMP-1006", name: "Dr. Vikram Seth", department: "Orthopedics", date: "2026-10-15", checkIn: "08:02 AM", checkOut: "04:20 PM", workHours: "8h 18m", biometricTerminal: "Terminal 01 - OPD Gate", status: "Present" },
-];
-
 export default function AttendancePage() {
-  const [data, setData] = useState<AttendanceRecord[]>(ATTENDANCE_LOGS);
+  const staff = useAllStaff();
+  const [leaves] = useLeaves();
+  const [register, setRegister] = useStore("attendance", REGISTER_SEED);
+  const today = todayISO();
+  const [date, setDate] = useState(today);
+  const day = register[date] ?? {};
 
-  const columns = [
-    { key: "empId", header: "Emp ID", render: (r: AttendanceRecord) => <span className="font-mono font-bold text-[var(--primary)]">{r.empId}</span> },
-    { key: "name", header: "Employee Name", render: (r: AttendanceRecord) => <span className="font-semibold text-[var(--foreground)]">{r.name}</span> },
-    { key: "department", header: "Department" },
-    { key: "checkIn", header: "Check In", render: (r: AttendanceRecord) => <span className="font-mono text-xs">{r.checkIn}</span> },
-    { key: "checkOut", header: "Check Out", render: (r: AttendanceRecord) => <span className="font-mono text-xs">{r.checkOut}</span> },
-    { key: "workHours", header: "Total Duration", render: (r: AttendanceRecord) => <span className="font-mono font-medium">{r.workHours}</span> },
-    { key: "biometricTerminal", header: "Biometric Terminal", render: (r: AttendanceRecord) => <span className="text-xs text-[var(--muted-foreground)]">{r.biometricTerminal}</span> },
+  const rows: Row[] = staff.map((s) => {
+    const punch = day[s.empId] ?? {};
+    const onLeave = leaves.some((l) => l.empId === s.empId && l.status === "Approved" && l.fromDate <= date && l.toDate >= date);
+    // Shift label looks like "Morning (07:00 - 15:30)"
+    const start = s.shift.match(/\d\d:\d\d/)?.[0] ?? "09:00";
+    let status: Row["status"] = "Not Marked";
+    if (punch.checkIn) status = minutes(punch.checkIn) > minutes(start) + 15 ? "Late In" : "Present";
+    else if (onLeave) status = "On Leave";
+    else if (punch.absent) status = "Absent";
+    let workHours = "-";
+    if (punch.checkIn && punch.checkOut) {
+      const total = (minutes(punch.checkOut) - minutes(punch.checkIn) + 1440) % 1440;
+      workHours = `${Math.floor(total / 60)}h ${String(total % 60).padStart(2, "0")}m`;
+    }
+    return { id: s.id, empId: s.empId, name: s.name, department: s.department, shift: s.shift, checkIn: punch.checkIn ?? "-", checkOut: punch.checkOut ?? "-", workHours, status };
+  });
+
+  const mark = (row: Row, punch: Punch, message: string) => {
+    setRegister((prev) => ({ ...prev, [date]: { ...prev[date], [row.empId]: punch } }));
+    toast.success(`${row.name}: ${message}`);
+  };
+
+  const action = "px-2 py-1 rounded text-xs font-semibold border border-[var(--border)] hover:bg-[var(--muted)]";
+  const columns: Column<Row>[] = [
+    { header: "Emp ID", key: "empId", sortable: true, render: (r) => <span className="font-mono font-bold text-[var(--primary)]">{r.empId}</span> },
+    { header: "Employee", key: "name", sortable: true, render: (r) => <span className="font-semibold">{r.name}</span> },
+    { header: "Department", key: "department" },
+    { header: "Shift", key: "shift", render: (r) => <span className="text-xs">{r.shift}</span> },
+    { header: "Check In", key: "checkIn" },
+    { header: "Check Out", key: "checkOut" },
+    { header: "Duration", key: "workHours" },
     {
-      key: "status",
       header: "Status",
-      render: (r: AttendanceRecord) => (
-        <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-          r.status === "Present" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400" :
-          r.status === "Late In" ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-400" :
-          r.status === "Half Day" ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-400" :
-          "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-400"
-        }`}>
-          {r.status}
-        </span>
-      )
+      key: "status",
+      sortable: true,
+      render: (r) => (
+        <StatusBadge status={r.status} variant={r.status === "Present" ? "success" : r.status === "Late In" ? "warning" : r.status === "Absent" ? "danger" : r.status === "On Leave" ? "info" : "neutral"} />
+      ),
+    },
+    {
+      header: "Mark",
+      render: (r) => {
+        if (date > today || r.status === "On Leave") return "-";
+        if (r.checkIn === "-")
+          return (
+            <div className="flex gap-1">
+              <button type="button" className={action} onClick={() => mark(r, { checkIn: date === today ? nowTime() : r.shift.match(/\d\d:\d\d/)?.[0] ?? "09:00" }, "checked in")}>
+                Check In
+              </button>
+              {r.status !== "Absent" && (
+                <button type="button" className={action} onClick={() => mark(r, { absent: true }, "marked absent")}>
+                  Absent
+                </button>
+              )}
+            </div>
+          );
+        if (r.checkOut === "-")
+          return (
+            <button
+              type="button"
+              className={action}
+              onClick={() => mark(r, { checkIn: r.checkIn, checkOut: date === today ? nowTime() : r.shift.match(/- (\d\d:\d\d)/)?.[1] ?? "18:00" }, "checked out")}
+            >
+              Check Out
+            </button>
+          );
+        return (
+          <button type="button" className={action} onClick={() => mark(r, {}, "entry cleared")}>
+            Reset
+          </button>
+        );
+      },
     },
   ];
+
+  const count = (status: Row["status"]) => rows.filter((r) => r.status === status).length;
+  const present = count("Present") + count("Late In");
 
   return (
     <DashboardShell>
       <PageHeader
-        title="Biometric Attendance & Time Tracking"
-        description="Real-time biometric punch logs, overtime audits, late check-in tracking, and shift duration compliance"
-        breadcrumbs={[
-          { label: "Dashboard", href: "/dashboard" },
-          { label: "Staff", href: "/staff" },
-          { label: "Attendance" },
-        ]}
+        title="Attendance & Time Tracking"
+        description="Daily check-in and check-out register"
+        breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Staff", href: "/staff" }, { label: "Attendance" }]}
         actions={
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                exportToCSV(data, "attendance-punch-logs.csv");
-                toast.success("Punch logs exported to CSV");
-              }}
-              className="px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--primary)] text-white hover:opacity-90 flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" /> Export Punch Log
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              exportToCSV(rows.map((r) => ({ date, ...r })), `attendance-${date}.csv`);
+              toast.success("Punch log exported");
+            }}
+            className={btnPrimary}
+          >
+            <Download className="w-3.5 h-3.5" /> Export Punch Log
+          </button>
         }
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-6">
-        <StatCard title="Punch Compliance" value="96.4%" subtitle="174 of 180 logged in" icon={Fingerprint} />
-        <StatCard title="Present On Time" value="162" subtitle="Before shift start" icon={CheckCircle2} />
-        <StatCard title="Grace Late Punches" value="12" subtitle="Within 15 mins grace" icon={AlertTriangle} />
-        <StatCard title="Unscheduled Absences" value="6" subtitle="Requires supervisor review" icon={Clock} />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        <StatCard title="Punched In" value={String(present)} subtitle={`of ${rows.length} staff`} icon={Fingerprint} />
+        <StatCard title="Present On Time" value={String(count("Present"))} icon={CheckCircle2} />
+        <StatCard title="Late Punches" value={String(count("Late In"))} subtitle="Beyond 15 min grace" icon={AlertTriangle} />
+        <StatCard title="Absent / On Leave" value={`${count("Absent")} / ${count("On Leave")}`} icon={Clock} />
       </div>
 
-      <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 shadow-sm">
-        <h3 className="text-sm font-bold text-[var(--foreground)] mb-3">Live Daily Attendance & Punch Register</h3>
-        <DataTable columns={columns} data={data} searchKey="name" searchPlaceholder="Search employee, ID or department..." />
+      <div className="flex flex-wrap items-center gap-2 mb-3 text-xs">
+        <label htmlFor="att-date" className="font-semibold">Register date</label>
+        <input id="att-date" type="date" max={today} value={date} onChange={(e) => setDate(e.target.value || today)} className={`${inputCls} !w-auto`} />
+        {date !== today && (
+          <button type="button" onClick={() => setDate(today)} className={btnSecondary}>
+            Today
+          </button>
+        )}
       </div>
+      <DataTable columns={columns} data={rows} searchFields={["name", "empId", "department", "status"]} searchPlaceholder="Search employee, ID or department..." exportFileName={`attendance-${date}`} pageSize={10} />
     </DashboardShell>
   );
 }
