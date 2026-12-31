@@ -58,7 +58,7 @@ export function Modal({
 export interface Field {
   name: string;
   label: string;
-  type?: "text" | "number" | "email" | "tel" | "date" | "select" | "textarea";
+  type?: "text" | "number" | "email" | "tel" | "date" | "password" | "select" | "textarea";
   options?: string[];
   required?: boolean;
   placeholder?: string;

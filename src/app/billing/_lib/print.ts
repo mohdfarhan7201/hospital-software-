@@ -1,5 +1,7 @@
 /** Prints a single document (not the whole app screen) through a hidden iframe. */
 
+import { whenSaved } from "@/lib/store";
+
 export interface PrintDoc {
   title: string;
   /** Label / value pairs shown above the table. */
@@ -56,7 +58,13 @@ export function printDocument({ title, meta = [], columns, rows = [], totals = [
   win.document.open();
   win.document.write(html);
   win.document.close();
-  win.focus();
-  win.print();
-  window.setTimeout(() => frame.remove(), 60_000);
+  // The print dialog freezes the page, so open it only after the records are saved.
+  // (The short wait covers changes made just after this call.)
+  window.setTimeout(() => {
+    void whenSaved().then(() => {
+      win.focus();
+      win.print();
+      window.setTimeout(() => frame.remove(), 60_000);
+    });
+  }, 0);
 }

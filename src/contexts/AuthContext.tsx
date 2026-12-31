@@ -1,116 +1,108 @@
 "use client";
 
-import React, { createContext, useContext } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { demoProfiles } from "@/lib/profiles";
+import { setSignedOutHandler, startSync, stopSync } from "@/lib/store";
 import { User, UserRole } from "@/types";
-import { useStore } from "@/lib/store";
+
+export { demoProfiles };
+
+type Status = "loading" | "in" | "out" | "error";
+type Account = Pick<User, "id" | "email" | "name" | "role" | "department" | "photoUrl">;
 
 interface AuthContextType {
   user: User;
-  setUserRole: (role: UserRole) => void;
-  login: (email: string, role?: UserRole) => void;
-  logout: () => void;
+  status: Status;
+  /** Returns an error message, or null when signed in. */
+  login: (email: string, password: string, remember: boolean) => Promise<string | null>;
+  logout: () => Promise<void>;
+  retry: () => void;
   isAuthenticated: boolean;
 }
 
-export const DEMO_PASSWORD = "Hospital@2026";
+const withAvatar = (account: Account): User => ({
+  ...account,
+  branchId: "branch-1",
+  avatar: account.name
+    .split(" ")
+    .map((n) => n[0])
+    .slice(0, 2)
+    .join(""),
+});
 
-export const demoProfiles: Record<
-  UserRole,
-  { name: string; email: string; department: string; photoUrl: string }
-> = {
-  "Hospital Admin": {
-    name: "Dr. Vikramaditya Singhal",
-    email: "admin@nuvertos.health",
-    department: "Executive Management",
-    photoUrl: "https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=150&auto=format&fit=crop&q=80",
-  },
-  "Super Admin": {
-    name: "Kavita R. Deshmukh (Group CIO)",
-    email: "cio@nuvertos.health",
-    department: "System Administration",
-    photoUrl: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80",
-  },
-  Doctor: {
-    name: "Dr. Arvind Subramaniam",
-    email: "cardiology@nuvertos.health",
-    department: "Cardiology",
-    photoUrl: "https://images.unsplash.com/photo-1612349317150-e413f6a5b16d?w=150&auto=format&fit=crop&q=80",
-  },
-  Receptionist: {
-    name: "Sneha K. Varma",
-    email: "frontdesk@nuvertos.health",
-    department: "Front Desk & Registrations",
-    photoUrl: "https://images.unsplash.com/photo-1594824813508-4d64319087cf?w=150&auto=format&fit=crop&q=80",
-  },
-  Nurse: {
-    name: "Sister Marykutty Thomas",
-    email: "nurse.ccu@nuvertos.health",
-    department: "Coronary ICU (CCU)",
-    photoUrl: "https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?w=150&auto=format&fit=crop&q=80",
-  },
-  Accountant: {
-    name: "Ramesh P. Kulkarni",
-    email: "accounts@nuvertos.health",
-    department: "Accounts & Billing",
-    photoUrl: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80",
-  },
-  Pharmacist: {
-    name: "Deepak S. Joshi",
-    email: "pharmacy@nuvertos.health",
-    department: "Central Pharmacy",
-    photoUrl: "https://images.unsplash.com/photo-1537368910025-700350fe46c7?w=150&auto=format&fit=crop&q=80",
-  },
-  "Lab Technician": {
-    name: "Pooja V. Patil",
-    email: "lab@nuvertos.health",
-    department: "Clinical Pathology & Biochemistry",
-    photoUrl: "https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=150&auto=format&fit=crop&q=80",
-  },
-};
-
-function buildUser(role: UserRole): User {
-  const profile = demoProfiles[role];
-  return {
-    id: `usr-${role.toLowerCase().replace(/\s+/g, "-")}`,
-    role,
-    branchId: "branch-1",
-    ...profile,
-    avatar: profile.name
-      .split(" ")
-      .map((n) => n[0])
-      .slice(0, 2)
-      .join(""),
-  };
-}
-
-const defaultSession: { role: UserRole; loggedIn: boolean } = {
-  role: "Hospital Admin",
-  loggedIn: true,
-};
+/** Placeholder until the session is known; protected pages render after that. */
+const GUEST = withAvatar({ id: "", role: "Hospital Admin", email: "", name: "Guest", department: "", photoUrl: "" });
 
 const AuthContext = createContext<AuthContextType>({
-  user: buildUser(defaultSession.role),
-  setUserRole: () => {},
-  login: () => {},
-  logout: () => {},
-  isAuthenticated: true,
+  user: GUEST,
+  status: "loading",
+  login: async () => null,
+  logout: async () => {},
+  retry: () => {},
+  isAuthenticated: false,
 });
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [session, setSession] = useStore("auth", defaultSession);
+  const [session, setSession] = useState<{ status: Status; user: User }>({ status: "loading", user: GUEST });
 
-  const setUserRole = (role: UserRole) => setSession({ role, loggedIn: true });
-  const login = (_email: string, role: UserRole = "Hospital Admin") => setUserRole(role);
-  const logout = () => setSession((s) => ({ ...s, loggedIn: false }));
+  const signedOut = useCallback(() => {
+    stopSync();
+    setSession({ status: "out", user: GUEST });
+  }, []);
+
+  /** Data is loaded before the app counts as signed in. */
+  const enter = useCallback(async (account: Account) => {
+    const ok = await startSync();
+    setSession({ status: ok ? "in" : "error", user: withAvatar(account) });
+    return ok;
+  }, []);
+
+  const restore = useCallback(async () => {
+    try {
+      const response = await fetch("/api/auth/me", { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      const { user } = await response.json();
+      if (user) await enter(user);
+      else setSession({ status: "out", user: GUEST });
+    } catch {
+      setSession({ status: "error", user: GUEST });
+    }
+  }, [enter]);
+
+  useEffect(() => {
+    setSignedOutHandler(signedOut);
+    queueMicrotask(() => void restore());
+  }, [restore, signedOut]);
+
+  const login = async (email: string, password: string, remember: boolean) => {
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, password, remember }),
+      });
+      const body = await response.json();
+      if (!response.ok) return body.error || "Sign in failed";
+      return (await enter(body.user)) ? null : "Signed in, but the data could not be loaded";
+    } catch {
+      return "No connection to the server";
+    }
+  };
+
+  const logout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    signedOut();
+  };
 
   return (
     <AuthContext.Provider
       value={{
-        user: buildUser(demoProfiles[session.role] ? session.role : "Hospital Admin"),
-        setUserRole,
+        user: session.user,
+        status: session.status,
         login,
         logout,
-        isAuthenticated: session.loggedIn,
+        retry: () => void restore(),
+        isAuthenticated: session.status === "in",
       }}
     >
       {children}
@@ -118,4 +110,5 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 };
 
+export type { UserRole };
 export const useAuth = () => useContext(AuthContext);

@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { usePatients } from "@/lib/collections";
 import { canAccess } from "@/config/navigation";
-import { resetDemoData } from "@/lib/store";
 import {
   Menu,
   Sun,
@@ -22,7 +21,7 @@ import {
   PanelLeft,
   PanelLeftClose,
   Plus,
-  RotateCcw,
+  KeyRound,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useHospital } from "@/contexts/HospitalContext";
@@ -35,16 +34,6 @@ interface AppHeaderProps {
   onToggleSidebar?: () => void;
 }
 
-const allRoles: UserRole[] = [
-  "Super Admin",
-  "Hospital Admin",
-  "Doctor",
-  "Receptionist",
-  "Nurse",
-  "Accountant",
-  "Pharmacist",
-  "Lab Technician",
-];
 
 export const AppHeader: React.FC<AppHeaderProps> = ({
   onOpenMobileMenu,
@@ -61,7 +50,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     });
   }, []);
 
-  const { user, setUserRole, logout } = useAuth();
+  const { user, logout } = useAuth();
   const { currentBranch, branches, setBranch, notifications, unreadCount, markAllAsRead } =
     useHospital();
 
@@ -83,13 +72,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         document.documentElement.classList.remove("dark");
       }
     }
-  };
-
-  const handleRoleSwitch = (r: UserRole) => {
-    setUserRole(r);
-    setShowRoleMenu(false);
-    toast.success(`Role switched to ${r}: Workspace & navigation tailored for your privileges.`);
-    router.push("/dashboard");
   };
 
   const handleBranchSwitch = (bId: string) => {
@@ -348,7 +330,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             )}
           </div>
 
-          {/* User Profile & Demo Role Switcher */}
+          {/* User Profile */}
           <div className="relative">
             <button
               onClick={() => {
@@ -395,23 +377,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                   </span>
                 </div>
 
-                {/* Switch Demo Role Section */}
-                <div className="px-3 py-1.5 text-[10px] font-bold text-[var(--muted-foreground)] uppercase tracking-wider">
-                  Switch Demo Role
-                </div>
-                <div className="max-h-48 overflow-y-auto">
-                  {allRoles.map((r) => (
-                    <button
-                      key={r}
-                      onClick={() => handleRoleSwitch(r)}
-                      className="w-full text-left px-3 py-1.5 text-xs flex items-center justify-between hover:bg-[var(--muted)] text-[var(--foreground)]"
-                    >
-                      <span>{r}</span>
-                      {user.role === r && <Check className="w-3.5 h-3.5 text-[var(--primary)]" />}
-                    </button>
-                  ))}
-                </div>
-
                 <div className="border-t border-[var(--border)] pt-1 mt-1">
                   {canAccess(user.role, "/settings/hospital") && (
                   <Link
@@ -423,16 +388,17 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                     Account Settings
                   </Link>
                   )}
-                  <button
-                    onClick={resetDemoData}
+                  <Link
+                    href="/reset-password"
+                    onClick={() => setShowRoleMenu(false)}
                     className="w-full text-left px-3 py-2 text-xs flex items-center gap-2 hover:bg-[var(--muted)] text-[var(--foreground)]"
                   >
-                    <RotateCcw className="w-3.5 h-3.5 text-[var(--muted-foreground)]" />
-                    Reset Demo Data
-                  </button>
+                    <KeyRound className="w-3.5 h-3.5 text-[var(--muted-foreground)]" />
+                    Change Password
+                  </Link>
                   <button
-                    onClick={() => {
-                      logout();
+                    onClick={async () => {
+                      await logout();
                       router.push("/login");
                     }}
                     className="w-full text-left px-3 py-2 text-xs flex items-center gap-2 hover:bg-rose-500/10 text-rose-500"

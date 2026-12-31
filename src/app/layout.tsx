@@ -4,6 +4,7 @@ import { ThemeProvider } from "@/contexts/ThemeContext";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { HospitalProvider } from "@/contexts/HospitalContext";
 import { Toaster } from "sonner";
+import { stripExtensionAttrs } from "@/lib/stripExtensionAttrs";
 
 export const metadata: Metadata = {
   title: "NuvertOS — Hospital Operating System (HIS / HMS)",
@@ -18,6 +19,11 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" suppressHydrationWarning>
+      {process.env.NODE_ENV === "development" && (
+        <head>
+          <script dangerouslySetInnerHTML={{ __html: stripExtensionAttrs }} />
+        </head>
+      )}
       <body className="antialiased min-h-screen bg-[var(--background)] text-[var(--foreground)] selection:bg-[var(--primary)] selection:text-white">
         <ThemeProvider
           attribute="class"

@@ -20,14 +20,26 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({ children }) => {
   const hydrated = useHydrated();
   const pathname = usePathname();
   const router = useRouter();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, status, retry } = useAuth();
   const allowedRoles = getAllowedRoles(pathname);
 
   useEffect(() => {
-    if (hydrated && !isAuthenticated) router.replace("/login");
-  }, [hydrated, isAuthenticated, router]);
+    if (status === "out") router.replace("/login");
+  }, [status, router]);
 
-  // Saved session and records live in the browser, so render only once they are readable.
+  if (status === "error") {
+    return (
+      <div className="min-h-screen bg-[var(--background)] flex flex-col items-center justify-center gap-3 p-6 text-center">
+        <p className="text-sm font-semibold text-[var(--foreground)]">Cannot reach the server or database</p>
+        <p className="text-xs text-[var(--muted-foreground)]">Check that the app and the MongoDB service are running.</p>
+        <button type="button" onClick={retry} className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  // Render only after the session is confirmed and the data has arrived.
   if (!hydrated || !isAuthenticated) {
     return <div className="min-h-screen bg-[var(--background)]" />;
   }

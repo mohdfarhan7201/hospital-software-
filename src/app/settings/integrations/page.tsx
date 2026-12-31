@@ -38,7 +38,7 @@ export default function IntegrationsPage() {
   const handleTest = (c: IntegrationConnector) => {
     if (c.status !== "Connected") return void toast.error("Connect this integration before testing it");
     update(c.id, { lastTested: new Date().toLocaleString("en-IN") });
-    toast.success(`Simulated ping to ${c.name} succeeded`);
+    toast.info(`${c.name} is not connected to a live service yet: its API credentials are needed.`);
   };
 
   const handleToggle = (c: IntegrationConnector) => {
@@ -103,7 +103,7 @@ export default function IntegrationsPage() {
       {configuring && (
         <FormModal
           title={`Configure ${configuring.name}`}
-          subtitle="Demo only: no data is sent to this address"
+          subtitle="Saved as a record only. No data is sent until this service is integrated."
           fields={[{ name: "endpoint", label: "Endpoint URL", required: true, placeholder: "https://sandbox.example.com/api", full: true }]}
           initial={{ endpoint: configuring.endpoint ?? "" }}
           onSubmit={(v) => {

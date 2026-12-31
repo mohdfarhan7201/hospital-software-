@@ -12,15 +12,19 @@ import {
   ShieldCheck,
   ArrowRight,
 } from "lucide-react";
-import { useAuth, demoProfiles, DEMO_PASSWORD } from "@/contexts/AuthContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { UserRole } from "@/types";
 import { toast } from "sonner";
+
+// Set NEXT_PUBLIC_SHOW_STARTER_ACCOUNTS=false once real passwords are in use.
+const SHOW_STARTERS = process.env.NEXT_PUBLIC_SHOW_STARTER_ACCOUNTS !== "false";
+const STARTER_PASSWORD = "Hospital@2026";
 
 export default function LoginPage() {
   const router = useRouter();
   const { login } = useAuth();
-  const [email, setEmail] = useState("admin@nuvertos.health");
-  const [password, setPassword] = useState("Hospital@2026");
+  const [email, setEmail] = useState(SHOW_STARTERS ? "admin@nuvertos.health" : "");
+  const [password, setPassword] = useState(SHOW_STARTERS ? STARTER_PASSWORD : "");
   const [showPassword, setShowPassword] = useState(false);
   const [selectedRole, setSelectedRole] = useState<UserRole>("Hospital Admin");
   const [rememberMe, setRememberMe] = useState(true);
@@ -37,28 +41,23 @@ export default function LoginPage() {
     { role: "Lab Technician", email: "lab@nuvertos.health", name: "Pooja Patil" },
   ];
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const account = (Object.keys(demoProfiles) as UserRole[]).find(
-      (r) => demoProfiles[r].email === email.trim().toLowerCase()
-    );
-    if (!account || password !== DEMO_PASSWORD) {
-      toast.error("Invalid email or password. Use one of the demo accounts below.");
+    setLoading(true);
+    const error = await login(email, password, rememberMe);
+    if (error) {
+      setLoading(false);
+      toast.error(error);
       return;
     }
-    setLoading(true);
-    setTimeout(() => {
-      login(email, account);
-      toast.success(`Welcome to NuvertOS, ${account}!`);
-      router.push("/dashboard");
-    }, 600);
+    toast.success("Welcome to NuvertOS!");
+    router.push("/dashboard");
   };
 
   const selectDemoRole = (role: UserRole, demoEmail: string) => {
     setSelectedRole(role);
     setEmail(demoEmail);
-    setPassword(DEMO_PASSWORD);
-    toast.info(`Selected demo credentials for: ${role}`);
+    setPassword(STARTER_PASSWORD);
   };
 
   return (
@@ -148,21 +147,21 @@ export default function LoginPage() {
                 <span>Authenticating terminal...</span>
               ) : (
                 <>
-                  <span>Sign In as {selectedRole}</span>
+                  <span>{SHOW_STARTERS ? `Sign In as ${selectedRole}` : "Sign In"}</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
           </form>
 
-          {/* Quick Demo Credentials Switcher */}
+          {/* Starter accounts */}
+          {SHOW_STARTERS && (
           <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800">
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                Quick Demo Accounts (Click to test role):
+                Starter Accounts (click to fill):
               </span>
-              <span className="text-[10px] text-slate-400">Frontend Simulation</span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -183,6 +182,7 @@ export default function LoginPage() {
               ))}
             </div>
           </div>
+          )}
         </div>
       </div>
     </div>

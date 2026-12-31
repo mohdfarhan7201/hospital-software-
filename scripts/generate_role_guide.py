@@ -146,7 +146,7 @@ PAGES = {
     "/queue": ("Token check in, call, finish ya skip; department filter.", {}),
     "/bookings": ("Saari bookings search, filter, export.", {}),
     "/advance-booking": ("90 din tak aage ki booking deposit ke saath; upcoming booking cancel.", {}),
-    "/appointments/virtual-clinic": ("Video session (demo feed), chat.", {DR: "Video session (demo feed), chat aur consultation notes save."}),
+    "/appointments/virtual-clinic": ("Jitsi video call, patient link copy/WhatsApp.", {DR: "Video call shuru, patient ko link bhejna aur consultation notes save."}),
     "/feedback": ("Patient feedback record, filter, export.", {}),
     "/health-cards": ("Card issue (paid invoice banta hai), search, download, cancel.", {}),
     "/opd/flowboard": ("Confirmed patient check in karke 5 stages me aage badhayein.", {}),
@@ -246,18 +246,17 @@ PAGES = {
     "/settings/fields": ("Custom fields.", {}),
     "/settings/vitals": ("Vitals master.", {}),
     "/settings/system-rules": ("System rules edit.", {}),
-    "/settings/integrations": ("Integrations connect/test (simulation).", {}),
+    "/settings/integrations": ("Integrations ka record (live connection nahi).", {}),
     "/settings/audit-logs": ("Activity log filter aur export.", {}),
 }
 
 LIMITATIONS = [
-    "Ye frontend demo hai: backend server ya database nahi hai. Data sirf isi browser me save hota hai; dusre computer par nahi dikhta.",
-    "Profile menu > Reset Demo Data se sample data wapas aa jata hai.",
-    "Login sirf 8 demo accounts se hota hai. Settings > User Access me banaye user login nahi kar sakte.",
+    "Data is computer ke MongoDB (database: nuvertos) me save hota hai. Internet par chalane ke liye hosting aur online database chahiye.",
+    "Database ka regular backup lein. Pehli baar sample patients aur records pehle se dikhte hain.",
+    "Video call Jitsi Meet par nayi tab me khulti hai; doctor ko Jitsi par login karna pad sakta hai.",
+    "Automatic SMS/WhatsApp/email, online payment, ABDM, insurance portal aur lab machine connect nahi hain: inke liye API keys ya agreement chahiye.",
     "Role Permission Matrix save hoti hai par access usse control nahi hota; access src/config/navigation.ts se tay hota hai.",
-    "SMS/email, payment gateway, ABDM, insurance portal, video call aur DICOM images simulation hain.",
-    "Forgot/Reset password demo hai: koi email nahi jata aur password nahi badalta.",
-    "Asli hospital me chalane se pehle backend, database, server-side login/permission aur backup zaroori hain.",
+    "Asli patients se pehle: starter password badlein, HTTPS aur backup lagayein.",
 ]
 
 
@@ -321,11 +320,11 @@ def build():
         Paragraph("Role Wise User Guide: har role ka login, daily working aur har page par kya kar sakte hain.", BODY),
         Paragraph("App kaise chalayein", H2),
         bullets([
-            "Project folder me: <b>npm install</b> (pehli baar), phir <b>npm run dev</b>.",
+            "MongoDB service chalu rakhein. Project folder me: <b>npm install</b> (pehli baar), phir <b>npm run dev</b>.",
             "Browser me <b>http://localhost:3000</b> kholein.",
-            f"Login page par role card click karein. Password: <b>{PASSWORD}</b>",
+            f"Login page par starter account card click karein. Starter password: <b>{PASSWORD}</b>. Naye users: Settings &gt; Users.",
             "Printer na ho to Print dabane par khulne wale dialog me <b>Save as PDF</b> chunein.",
-            "Role badalne ke liye upar right me profile menu &gt; Switch Demo Role. Search ke liye Ctrl + K.",
+            "Role badalne ke liye Log Out karke dusre account se login karein. Password: profile menu &gt; Change Password. Search: Ctrl + K.",
         ], numbered=True),
         Paragraph("Login accounts", H2),
         table([["Role", "Email", "Name"]] + [[r, e, n] for r, e, n, _ in ROLES], [38 * mm, 70 * mm, 70 * mm]),

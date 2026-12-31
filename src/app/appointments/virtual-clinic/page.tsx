@@ -5,17 +5,15 @@ import { DashboardShell } from "@/components/layout/DashboardShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { BookAppointmentModal } from "@/components/dashboard/BookAppointmentModal";
-import { Avatar, RoleLink, useCan } from "@/components/dashboard/shared";
+import { RoleLink, useCan } from "@/components/dashboard/shared";
 import { useAuth } from "@/contexts/AuthContext";
-import { useAppointments, useDoctors, usePatients } from "@/lib/collections";
+import { useAppointments, usePatients } from "@/lib/collections";
 import { newId, todayISO, useStore } from "@/lib/store";
 import { formatDate } from "@/lib/utils";
 import { Appointment } from "@/types";
 import {
   Video,
-  VideoOff,
-  Mic,
-  MicOff,
+  Copy,
   PhoneOff,
   MessageSquare,
   FileText,
@@ -29,6 +27,12 @@ import { toast } from "sonner";
 type ChatMessage = { id: string; sender: string; time: string; text: string };
 const NO_CHATS: Record<string, ChatMessage[]> = {};
 const NO_NOTES: Record<string, string> = {};
+const NO_ROOMS: Record<string, string> = {};
+
+/** Long random name, so nobody can guess a patient's room. */
+const newRoomName = () =>
+  `NuvertOS-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+const roomUrl = (room: string) => `https://meet.jit.si/${room}`;
 
 /** Mounted only while the call is live, so it restarts from zero. */
 function CallTimer() {
@@ -48,7 +52,6 @@ function CallTimer() {
 export default function VirtualClinicPage() {
   const [appointments, setAppointments] = useAppointments();
   const [patients, setPatients] = usePatients();
-  const [doctors] = useDoctors();
   const { user } = useAuth();
   const can = useCan();
   const [chats, setChats] = useStore("virtualClinicChats", NO_CHATS);
@@ -56,8 +59,7 @@ export default function VirtualClinicPage() {
 
   const [selectedId, setSelectedId] = useState("");
   const [callId, setCallId] = useState<string | null>(null);
-  const [micOn, setMicOn] = useState(true);
-  const [videoOn, setVideoOn] = useState(true);
+  const [rooms, setRooms] = useStore("virtualClinicRooms", NO_ROOMS);
   const [chatMessage, setChatMessage] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [booking, setBooking] = useState(false);
@@ -66,7 +68,6 @@ export default function VirtualClinicPage() {
   const session =
     sessions.find((a) => a.id === selectedId) ?? sessions.find((a) => a.status !== "Completed") ?? sessions[0];
   const patient = patients.find((p) => p.uhid === session?.uhid);
-  const doctor = doctors.find((d) => d.id === session?.doctorId);
   const inCall = !!session && callId === session.id;
   const chat = session ? (chats[session.id] ?? []) : [];
   const note = session ? (drafts[session.id] ?? savedNotes[session.id] ?? "") : "";
@@ -75,11 +76,42 @@ export default function VirtualClinicPage() {
   const setStatus = (id: string, status: Appointment["status"]) =>
     setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
 
+  const link = session && rooms[session.id] ? roomUrl(rooms[session.id]) : "";
+
+  const ensureRoom = (id: string) => {
+    if (rooms[id]) return rooms[id];
+    const room = newRoomName();
+    setRooms((prev) => ({ ...prev, [id]: room }));
+    return room;
+  };
+
+  const copyLink = async () => {
+    if (!session) return;
+    const url = roomUrl(ensureRoom(session.id));
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success("Patient link copied.");
+    } catch {
+      toast.info("Select the link below and copy it.");
+    }
+  };
+
+  const sendWhatsApp = () => {
+    if (!session) return;
+    const digits = (patient?.mobile ?? "").replace(/\D/g, "");
+    if (digits.length < 10) {
+      toast.error("This patient has no valid mobile number.");
+      return;
+    }
+    const text = `Dear ${session.patientName}, join your video consultation with ${session.doctorName} on ${formatDate(session.appointmentDate)} at ${session.timeSlot}: ${roomUrl(ensureRoom(session.id))}`;
+    const number = digits.length === 10 ? `91${digits}` : digits;
+    window.open(`https://wa.me/${number}?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
+  };
+
   const startCall = () => {
     if (!session) return;
+    window.open(roomUrl(ensureRoom(session.id)), "_blank", "noopener,noreferrer");
     setCallId(session.id);
-    setMicOn(true);
-    setVideoOn(true);
     if (session.status !== "Completed") setStatus(session.id, "In Consultation");
   };
 
@@ -140,7 +172,7 @@ export default function VirtualClinicPage() {
           { label: "Virtual Clinic (Telemedicine)" },
         ]}
         title="Telemedicine & Virtual Clinic Console"
-        description="Virtual consultation room (demo video feed) with patient record and session notes."
+        description="Video consultation room with patient record and session notes."
       >
         <button
           onClick={() => setBooking(true)}
@@ -178,58 +210,49 @@ export default function VirtualClinicPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 space-y-4">
-              <div className="relative min-h-[260px] sm:aspect-video rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden flex items-center justify-center text-white">
-                {inCall ? (
-                  <>
-                    {videoOn ? (
-                      <div className="text-center">
-                        <Avatar name={session.patientName} src={patient?.photoUrl} className="w-28 h-28 rounded-full text-3xl mx-auto" />
-                        <p className="mt-3 text-base font-bold">{session.patientName}</p>
-                      </div>
+              <div className="min-h-[260px] rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center text-white">
+                <div className="text-center p-6 space-y-3 max-w-md w-full">
+                  <Video className="w-10 h-10 mx-auto text-blue-400" />
+                  <p className="text-sm font-semibold">
+                    {inCall ? (
+                      <span className="text-emerald-400">
+                        ● Consultation running <CallTimer />
+                      </span>
+                    ) : session.status === "Completed" ? (
+                      "Consultation Completed"
                     ) : (
-                      <div className="text-center text-slate-400">
-                        <VideoOff className="w-12 h-12 mx-auto mb-2 opacity-50" />
-                        <p className="text-xs">Camera Feed Disabled</p>
-                      </div>
+                      `${session.patientName} is scheduled`
                     )}
-                    <span className="absolute top-4 left-4 text-xs text-emerald-400 font-medium">
-                      ● Live <CallTimer />
-                      {!micOn && " • Muted"}
-                    </span>
-                    <div className="absolute top-4 right-4 flex items-center gap-2 bg-black/70 rounded-xl px-3 py-2">
-                      <Avatar name={session.doctorName.replace("Dr. ", "")} src={doctor?.photoUrl} className="w-8 h-8 rounded-full text-[10px]" />
-                      <p className="text-[10px] font-bold">{session.doctorName}</p>
-                    </div>
-                    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-slate-900/90 px-5 py-2.5 rounded-full border border-slate-700">
-                      <button
-                        onClick={() => setMicOn(!micOn)}
-                        className={`p-3 rounded-full ${micOn ? "bg-slate-800 hover:bg-slate-700" : "bg-rose-600"}`}
-                        title={micOn ? "Mute Microphone" : "Unmute Microphone"}
-                      >
-                        {micOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-                      </button>
-                      <button
-                        onClick={() => setVideoOn(!videoOn)}
-                        className={`p-3 rounded-full ${videoOn ? "bg-slate-800 hover:bg-slate-700" : "bg-rose-600"}`}
-                        title={videoOn ? "Turn Camera Off" : "Turn Camera On"}
-                      >
-                        {videoOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
-                      </button>
-                      <button onClick={endCall} className="p-3 rounded-full bg-rose-600 hover:bg-rose-700" title="End Consultation">
-                        <PhoneOff className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-center p-6 space-y-3">
-                    <p className="text-sm font-semibold">
-                      {session.status === "Completed" ? "Consultation Completed" : `${session.patientName} is scheduled`}
-                    </p>
-                    <button onClick={startCall} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
-                      {session.status === "Completed" ? "Reconnect Room" : "Start Consultation"}
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    The video call opens in a new tab on Jitsi Meet. Send the same link to the patient so they can join.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button onClick={startCall} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-xs font-semibold">
+                      {inCall ? "Reopen Video Room" : session.status === "Completed" ? "Reconnect Room" : "Start Video Consultation"}
                     </button>
+                    <button onClick={copyLink} className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">
+                      <Copy className="w-3.5 h-3.5" /> Copy Patient Link
+                    </button>
+                    <button onClick={sendWhatsApp} className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold inline-flex items-center gap-1.5">
+                      <MessageSquare className="w-3.5 h-3.5" /> Send on WhatsApp
+                    </button>
+                    {inCall && (
+                      <button onClick={endCall} className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-semibold inline-flex items-center gap-1.5">
+                        <PhoneOff className="w-3.5 h-3.5" /> End Consultation
+                      </button>
+                    )}
                   </div>
-                )}
+                  {link && (
+                    <input
+                      readOnly
+                      aria-label="Patient meeting link"
+                      value={link}
+                      onFocus={(e) => e.target.select()}
+                      className="w-full text-[11px] px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300"
+                    />
+                  )}
+                </div>
               </div>
 
               {clinical && (
@@ -285,7 +308,7 @@ export default function VirtualClinicPage() {
                 <div className="min-h-0 flex flex-col">
                   <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 mb-3 flex items-center gap-1.5">
                     <MessageSquare className="w-3.5 h-3.5 text-purple-600" />
-                    Session Chat
+                    Staff Notes Chat
                   </h3>
                   <div className="space-y-3 overflow-y-auto max-h-52 pr-1">
                     {chat.length === 0 && <p className="text-xs text-slate-400">No messages yet.</p>}
@@ -304,7 +327,7 @@ export default function VirtualClinicPage() {
                   <input
                     type="text"
                     aria-label="Chat message"
-                    placeholder="Type message to patient..."
+                    placeholder="Note for your team (patient does not see this)"
                     value={chatMessage}
                     onChange={(e) => setChatMessage(e.target.value)}
                     className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"

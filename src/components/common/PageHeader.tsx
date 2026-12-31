@@ -24,7 +24,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   badge,
   actions,
   children,
-  showDemoBadge = true,
+  showDemoBadge = false,
 }) => {
   const actionSlot = actions || children;
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Users, ShieldCheck, Key, Lock } from "lucide-react";
+import { Users, Key, Lock } from "lucide-react";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { demoProfiles, useAuth } from "@/contexts/AuthContext";
 import { useStore } from "@/lib/store";
@@ -14,23 +14,16 @@ interface UserAccount {
   name: string;
   role: string;
   department: string;
-  mfa: "Enabled" | "Disabled";
   status: string;
+  /** Only sent to the server when set; never returned. */
+  password?: string;
 }
 
 const ROLES = Object.keys(demoProfiles) as UserRole[];
-const USERS: UserAccount[] = ROLES.map((role, i) => ({
-  id: `acc-${i + 1}`,
-  username: demoProfiles[role].email,
-  name: demoProfiles[role].name,
-  role,
-  department: demoProfiles[role].department,
-  mfa: ["Super Admin", "Hospital Admin", "Accountant"].includes(role) ? "Enabled" : "Disabled",
-  status: "Active",
-}));
+const NO_USERS: UserAccount[] = [];
 
 export default function UsersAccessPage() {
-  const [users, setUsers] = useStore("userAccounts", USERS);
+  const [users, setUsers] = useStore("userAccounts", NO_USERS);
   const [departments] = useDepartments();
   const { user } = useAuth();
   const active = users.filter((u) => u.status === "Active").length;
@@ -42,7 +35,7 @@ export default function UsersAccessPage() {
   return (
     <MasterPage<UserAccount>
       title="User Access & Security"
-      description="Staff accounts, roles and 2FA. Demo sign-in works with the eight built-in demo accounts."
+      description="Staff sign-in accounts and roles. Suspended users are signed out immediately."
       crumb="User Access"
       noun="User"
       rows={visible}
@@ -71,7 +64,6 @@ export default function UsersAccessPage() {
         },
         { header: "Role", key: "role", sortable: true },
         { header: "Department", key: "department" },
-        { header: "2FA", key: "mfa", render: (u) => <StatusBadge status={u.mfa} variant={u.mfa === "Enabled" ? "success" : "warning"} /> },
         { header: "State", key: "status", render: (u) => <StatusBadge status={u.status} variant={u.status === "Active" ? "success" : "danger"} /> },
       ]}
       fields={[
@@ -79,19 +71,22 @@ export default function UsersAccessPage() {
         { name: "username", label: "Login Email", type: "email", required: true, full: true },
         { name: "role", label: "Role", type: "select", options: ROLES.filter((r) => isSuper || r !== "Super Admin") },
         { name: "department", label: "Department", type: "select", options: departmentOptions },
-        { name: "mfa", label: "Two-Factor Auth", type: "select", options: ["Enabled", "Disabled"] },
+        { name: "password", label: "Password (new user, or to reset)", type: "password", full: true, placeholder: "Minimum 8 characters, letters and numbers" },
+        
       ]}
-      toForm={(u) => ({ name: u.name, username: u.username, role: u.role, department: u.department, mfa: u.mfa })}
+      toForm={(u) => ({ name: u.name, username: u.username, role: u.role, department: u.department })}
       fromForm={(v, id, existing) => {
         const username = v.username.toLowerCase();
         if (users.some((r) => r.id !== id && r.username === username)) return "An account with this email already exists";
-        return { id, username, name: v.name, role: v.role, department: v.department, mfa: v.mfa as UserAccount["mfa"], status: existing?.status ?? "Active" };
+        if (!existing && !v.password) return "Set a password for the new user";
+        if (v.password && (v.password.length < 8 || !/[a-z]/i.test(v.password) || !/\d/.test(v.password)))
+          return "Password must be at least 8 characters with a letter and a number";
+        return { id, username, name: v.name, role: v.role, department: v.department, status: existing?.status ?? "Active", ...(v.password ? { password: v.password } : {}) };
       }}
       stats={[
         { title: "Accounts", value: String(visible.length), icon: Users },
         { title: "Active", value: String(isSuper ? active : visible.filter((u) => u.status === "Active").length), icon: Key },
         { title: "Suspended", value: String(visible.filter((u) => u.status !== "Active").length), icon: Lock },
-        { title: "2FA Enabled", value: `${visible.length ? Math.round((visible.filter((u) => u.mfa === "Enabled").length / visible.length) * 100) : 0}%`, icon: ShieldCheck },
       ]}
     />
   );
